@@ -302,7 +302,7 @@ def mxsim_validate_mx_file(mx_file: str) -> dict[str, Any]:
             if "type = modes" in line.lower() or "type=modes" in line.lower():
                 info["has_eigrl"] = True
 
-    # 如果是模态分析，检查 *eigrl（问题 #7）
+    # 如果是模态分析，检查 *eigrl（问题 #7, M6）
     if info["has_eigrl"]:
         for i, line in enumerate(lines):
             if "*eigrl" in line.lower():
@@ -318,6 +318,15 @@ def mxsim_validate_mx_file(mx_file: str) -> dict[str, Any]:
                                 v2 = float(parts[1].strip())
                                 info["eigrl_v2_value"] = v2
 
+                                # M6 修复 (a)：V1 < 0 时警告
+                                if v1 < 0:
+                                    warnings.append(
+                                        "警告：*eigrl 的 V1（频率下界）< 0。"
+                                        "对于自由-自由结构，负频率范围可能导致求解器静默失败。"
+                                        "建议改为 V1 >= 0，如 '0, 10000, 10'。"
+                                    )
+
+                                # 原有检查：V2 == 0
                                 if v2 == 0:
                                     errors.append(
                                         "危险：*eigrl 的 V2（频率上界）为 0。"
@@ -376,6 +385,13 @@ def mxsim_validate_mx_file(mx_file: str) -> dict[str, Any]:
         warnings.append(
             "模态分析使用 D3T4（一阶四面体）。建议升级到 D3T10（二阶）"
             "以提高精度（频率误差通常减少 10%）。"
+        )
+
+    # M6 修复 (b)：提示求解后检查
+    if info["has_eigrl"]:
+        warnings.append(
+            "提示：求解后，建议用 mxsim_read_pch_frequencies 检查频率表条数。"
+            "若实际阶数 < NM（*eigrl 第三行），可能因 V2 频率上界或边界条件问题被截断。"
         )
 
     info["element_types"] = list(info["element_types"])  # 转为列表便于序列化

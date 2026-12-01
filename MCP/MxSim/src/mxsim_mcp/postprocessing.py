@@ -70,8 +70,14 @@ def parse_mxdat_log(log_path: Path | str) -> dict[str, Any]:
             if m:
                 result["hardware"]["total_memory_mb"] = int(m.group(1))
 
-        if "completed" in lower:
-            result["completed"] = True
+        # 分析总结块：检查错误数
+        if "错误信息" in stripped:
+            m = re.search(r"错误信息\s+(\d+)", stripped)
+            if m:
+                result["error_count"] = int(m.group(1))
+                result["analysis_summary_seen"] = True
+                if int(m.group(1)) == 0:
+                    result["completed"] = True
 
         if "***error" in lower or "***错误" in lower:
             result["errors"].append(stripped)
@@ -132,42 +138,37 @@ def parse_msg_file(msg_path: Path | str) -> dict[str, Any]:
 
     for line in lines:
         stripped = line.strip()
+        compact = re.sub(r"\s+", "", stripped)
 
         # 工况开始
-        if '"' in stripped and "分    析    工     况" in stripped:
+        if '"' in stripped and "分析工况" in compact:
             m = re.search(r'"([^"]+)"', stripped)
             if m:
                 current_subcase = m.group(1)
                 result["subcases"].append(current_subcase)
 
         # 工况成功
-        if "工    况    成     功" in stripped:
+        if "工况成功" in compact:
             result["converged"] = True
 
-        # 特征值表开始（问题 #7：检查是否有模态值）
-        if "特    征    值    表" in stripped or "EIGENVALUE" in stripped:
+        # 特征值表开始（MxSim 表头形如 ===模态值信息===）
+        if compact.startswith("===模态值信息"):
             in_eigenvalue_table = True
             continue
-        if in_eigenvalue_table and ("=" * 10 in line or "=" * 20 in line):
-            in_eigenvalue_table = False
 
-        # 解析特征值表行（格式: 1    5.123456E+04 或类似）
-        if in_eigenvalue_table and stripped and not stripped.startswith("模态"):
-            parts = stripped.split()
-            if len(parts) >= 2:
-                try:
-                    mode_num = int(parts[0])
-                    # 频率可能是第2个数（格式: 频率 Hz），或需从特征值计算
-                    # 格式因版本而异，这里尝试解析科学记数法
-                    value_str = parts[1] if len(parts) > 1 else ""
-                    if 'E' in value_str or 'e' in value_str or '.' in value_str:
-                        value = float(value_str)
-                        result["eigenvalues"].append({
-                            "mode": mode_num,
-                            "eigenvalue": value,
-                        })
-                except (ValueError, IndexError):
-                    pass
+        if in_eigenvalue_table:
+            if compact.startswith("==="):          # 下一张表开始，收尾
+                in_eigenvalue_table = False
+            else:
+                # 解析特征值表行（格式: 1    频率值    特征值）
+                m = re.match(r"^\s*(\d+)\s+([-\d.eE+]+)\s+([-\d.eE+]+)\s*$", stripped)
+                if m:
+                    result["eigenvalues"].append({
+                        "mode": int(m.group(1)),
+                        "frequency_hz": float(m.group(2)),   # 第 2 列是频率
+                        "eigenvalue": float(m.group(3)),     # 第 3 列是特征值
+                    })
+                    continue
 
         # 最大增量位移: "载荷步中的最大增量位移    1.501E+01"
         if "载荷步中的最大增量位移" in stripped:
@@ -344,11 +345,12 @@ def extract_results(job_dir: Path | str, job_name: str) -> dict[str, Any]:
                 output["status"] = "completed"
             else:
                 output["status"] = "failed"
-        elif output.get("note", "").lower().find("modal") >= 0 or \
-             (result_files.get("msg") and "特征值" in Path(result_files["msg"]).read_text(encoding="utf-8", errors="replace")):
+        elif result_files.get("msg"):
             # 检查 .msg 是否包含模态分析标记但无特征值
             msg_text = Path(result_files["msg"]).read_text(encoding="utf-8", errors="replace")
-            if "模态" in msg_text or "eigenvalue" in msg_text.lower():
+            compact_msg = re.sub(r"\s+", "", msg_text)
+            # P3 修复：用「模态值信息」去空格判断，而不是"模态"
+            if "模态值信息" in compact_msg:
                 if not msg.get("eigenvalues"):
                     output["modal_analysis"] = True
                     output["status"] = "modal_zero"  # 标记为"模态0阶"异常
@@ -358,9 +360,10 @@ def extract_results(job_dir: Path | str, job_name: str) -> dict[str, Any]:
                         "请检查输入文件中 *eigrl 的第二行频率范围参数。"
                     )
 
-        if msg.get("converged"):
+        # P7 修复：只在 status == "unknown" 时才用 converged 兜底（不要覆盖前面的诊断）
+        if output["status"] == "unknown" and msg.get("converged"):
             output["status"] = "completed"
-        elif msg.get("errors"):
+        elif output["status"] == "unknown" and msg.get("errors"):
             output["status"] = "failed"
         if msg.get("max_displacement_mm") is not None:
             output["displacement"] = {

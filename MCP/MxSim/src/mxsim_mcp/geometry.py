@@ -176,10 +176,13 @@ def generate_tet10_mesh(
                 elem_nodes = tuple(node_map[tag] for tag in gmsh_nodes)
                 gmsh_tet10_conn.append(elem_nodes)
 
-        # 问题 #9 修复：修正 gmsh ↔ Abaqus 节点序列
-        # gmsh TET10 顺序：(v0, v1, v2, v3, e01, e12, e20, e03, e13, e23)
-        # Abaqus 顺序：(v0, v1, v2, v3, e01, e02, e03, e12, e13, e23)
-        # 实测差异：gmsh 的第 8、9 个节点需互换
+        # 问题 #9 修复：修正 gmsh ↔ MxSim 节点序列
+        # MxSim/Abaqus 顺序：(v0, v1, v2, v3, e01, e12, e02, e03, e13, e23)
+        # 本机 gmsh(V2.0 环境) 实测：(v0, v1, v2, v3, e01, e12, e02, e03, e23, e13)
+        # 差异仅为最后两个中节点槽位互换，即 [0,1,2,3,5,4]（该置换为对换，方向不影响）
+        #
+        # 注意：不同 gmsh 版本 / 高阶优化设置下中节点槽序可能不同，
+        # 因此下面保留"按几何位置反推"的做法，只把目标棱序改对。
         elements = _fix_tet10_node_ordering(gmsh_tet10_conn, nodes)
 
         # 计算统计信息
@@ -203,6 +206,30 @@ def generate_tet10_mesh(
 
         result["nodes"] = nodes
         result["elements"] = elements
+
+        # P1 强制校验：每个中节点必须落在对应棱中点（阈值 1e-3 棱长）
+        bad = 0
+        worst = 0.0
+        for elem in elements:
+            if len(elem) != 10:
+                continue
+            P = [nodes[elem[k] - 1] for k in range(4)]
+            for s, (i, j) in enumerate([(0,1),(1,2),(0,2),(0,3),(1,3),(2,3)]):
+                mx = [(P[i][d] + P[j][d]) / 2.0 for d in range(3)]
+                Q = nodes[elem[4 + s] - 1]
+                d = sum((Q[k] - mx[k]) ** 2 for k in range(3)) ** 0.5
+                L = sum((P[i][k] - P[j][k]) ** 2 for k in range(3)) ** 0.5
+                rel = d / L if L > 0 else 0.0
+                worst = max(worst, rel)
+                if rel > 1e-3:
+                    bad += 1
+                    break
+        if bad:
+            raise RuntimeError(
+                f"TET10 中节点顺序校验失败：{bad}/{len(elements)} 个单元超差"
+                f"（最大相对误差 {worst:.3e}）。节点顺序错误，拒绝输出网格。"
+            )
+
         result["stats"] = stats._asdict()  # 转为 dict 以便 JSON 序列化
         result["success"] = True
         result["note"] = (
@@ -247,13 +274,15 @@ def _fix_tet10_node_ordering(
         v = [nodes[elem[i] - 1] for i in range(4)]  # 转为坐标
 
         # 期望的中边节点对应的棱
+        # MxSim D3T10 中节点棱序 = Abaqus C3D10 棱序：
+        #   e01, e12, e02, e03, e13, e23
         expected_edges = [
-            (0, 1),  # e01 - 第5个节点
-            (0, 2),  # e02 - 第6个节点
-            (0, 3),  # e03 - 第7个节点
-            (1, 2),  # e12 - 第8个节点
-            (1, 3),  # e13 - 第9个节点
-            (2, 3),  # e23 - 第10个节点
+            (0, 1),  # 第5个节点  e01
+            (1, 2),  # 第6个节点  e12
+            (0, 2),  # 第7个节点  e02
+            (0, 3),  # 第8个节点  e03
+            (1, 3),  # 第9个节点  e13
+            (2, 3),  # 第10个节点 e23
         ]
 
         # 计算各棱的中点

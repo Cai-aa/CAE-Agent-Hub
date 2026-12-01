@@ -12,6 +12,8 @@ MxSim .mxdb 结果数据库二进制解析模块
 
 from __future__ import annotations
 
+import math
+import re
 import struct
 from pathlib import Path
 from typing import Any, BinaryIO, NamedTuple
@@ -169,19 +171,25 @@ def extract_stress_field(
 
 # ─── 临时方案：从 .pch (Nastran punch) 和 .msg 读结果 ───────────────────────
 
+_EIG_RE = re.compile(r"^\$EIGENVALUE\s*=\s*([-\d.eE+]+)\s*MODE\s*=\s*(\d+)")
+_GRID_RE = re.compile(r"^\s*(\d+)\s+[A-Z]+\s+([-\d.eE+]+)\s+([-\d.eE+]+)\s+([-\d.eE+]+)\s*$")
+
+
 def parse_pch_displacements(pch_path: Path | str) -> dict[str, Any]:
     """
     从 .pch (Nastran punch) 文件中解析位移向量。
 
-    格式（Nastran PUNCH）：
-      $TITLE = Rail Modal
-      $SUBTITLE = Mode 1 (1255.4 Hz)
-      $LABEL = Displacement
-      $  ID       TYPE       X          Y          Z
-         1        GRID   0.000E+00  0.000E+00  0.000E+00
-         2        GRID   1.234E-02 -5.678E-03  9.999E-05
-      ...
-      $ENDDATA
+    格式（MxSim PUNCH）：
+      $TITLE   =   (OS 2023)
+      $SUBTITLE=
+      $LABEL   = Case_1
+      $EIGENVECTOR
+      $REAL OUTPUT
+      $SUBCASE ID =           1
+      $EIGENVALUE =  2.116146E-06  MODE =     1
+         1       G     -1.037732E+01     -2.304775E+01     -7.276481E+01
+      -CONT-                  0.000000E+00      0.000000E+00      0.000000E+00
+         2       G     -2.807666E+00     -2.304775E+01      8.755222E+01
 
     返回：
       {
@@ -189,6 +197,7 @@ def parse_pch_displacements(pch_path: Path | str) -> dict[str, Any]:
         "modes": [
           {
             "mode_number": int,
+            "eigenvalue": float,
             "frequency": float,
             "displacements": {node_id: (Ux, Uy, Uz), ...},
             "max_displacement": float,
@@ -211,100 +220,67 @@ def parse_pch_displacements(pch_path: Path | str) -> dict[str, Any]:
         result["note"] = f".pch 文件不存在：{pch_path}"
         return result
 
+    modes: list[dict[str, Any]] = []
+    cur: dict[str, Any] | None = None
+
+    def _flush() -> None:
+        if cur is None or not cur["displacements"]:
+            return
+        node, vec = max(
+            cur["displacements"].items(),
+            key=lambda kv: kv[1][0] ** 2 + kv[1][1] ** 2 + kv[1][2] ** 2,
+        )
+        cur["max_node"] = node
+        cur["max_displacement"] = (vec[0] ** 2 + vec[1] ** 2 + vec[2] ** 2) ** 0.5
+        modes.append(cur)
+
     try:
         with open(pch_path, "r", encoding="utf-8", errors="ignore") as f:
-            lines = f.readlines()
+            for line in f:
+                t = line.strip()
 
-        current_mode = None
-        current_displacements = {}
-
-        for line in lines:
-            stripped = line.strip()
-
-            # 检测模态标题（$SUBTITLE = Mode N）
-            if "$SUBTITLE" in stripped and "Mode" in stripped:
-                # 保存前一个模态
-                if current_mode is not None:
-                    if current_displacements:
-                        max_disp = max(
-                            (sum(x**2 for x in disp) ** 0.5
-                             for disp in current_displacements.values()),
-                            default=0.0
-                        )
-                        max_node = max(
-                            current_displacements.keys(),
-                            key=lambda n: sum(x**2 for x in current_displacements[n]) ** 0.5,
-                            default=None
-                        ) if current_displacements else None
-                        current_mode["displacements"] = current_displacements
-                        current_mode["max_displacement"] = max_disp
-                        current_mode["max_node"] = max_node
-                        result["modes"].append(current_mode)
-
-                # 开始新模态
-                import re
-                m = re.search(r"Mode\s+(\d+)", stripped)
+                m = _EIG_RE.match(t)
                 if m:
-                    current_mode = {
-                        "mode_number": int(m.group(1)),
-                        "frequency": None,
+                    _flush()
+                    lam = float(m.group(1))
+                    cur = {
+                        "mode_number": int(m.group(2)),
+                        "eigenvalue": lam,
+                        "frequency": math.sqrt(lam) / (2.0 * math.pi) if lam > 0 else 0.0,
                         "displacements": {},
                         "max_displacement": 0.0,
                         "max_node": None,
                     }
-                    current_displacements = {}
+                    continue
 
-            # 检测频率信息（如果存在）
-            if current_mode and "$LABEL" in stripped:
-                # 可能后续行包含频率
-                pass
+                # 跳过注释行、续行（-CONT- 里是转动分量，本工具只要平动）
+                if cur is None or t.startswith("$") or t.startswith("-CONT-"):
+                    continue
 
-            # 解析节点位移数据行
-            if current_mode and line.strip() and not stripped.startswith("$"):
-                try:
-                    parts = stripped.split()
-                    if len(parts) >= 5:
-                        # 格式: node_id GRID Ux Uy Uz
-                        node_id = int(parts[0])
-                        ux = float(parts[2])
-                        uy = float(parts[3])
-                        uz = float(parts[4])
-                        current_displacements[node_id] = (ux, uy, uz)
-                except (ValueError, IndexError):
-                    pass
-
-        # 保存最后一个模态
-        if current_mode is not None and current_displacements:
-            max_disp = max(
-                (sum(x**2 for x in disp) ** 0.5
-                 for disp in current_displacements.values()),
-                default=0.0
-            )
-            max_node = max(
-                current_displacements.keys(),
-                key=lambda n: sum(x**2 for x in current_displacements[n]) ** 0.5,
-                default=None
-            ) if current_displacements else None
-            current_mode["displacements"] = current_displacements
-            current_mode["max_displacement"] = max_disp
-            current_mode["max_node"] = max_node
-            result["modes"].append(current_mode)
-
-        result["success"] = len(result["modes"]) > 0
-        result["note"] = (
-            f"从 .pch 文件中提取了 {len(result['modes'])} 个模态。"
-            "每个模态包含完整的节点位移场。"
-        )
-
+                g = _GRID_RE.match(line)
+                if g:
+                    cur["displacements"][int(g.group(1))] = (
+                        float(g.group(2)), float(g.group(3)), float(g.group(4)),
+                    )
+        _flush()
     except (OSError, IOError) as e:
         result["note"] = f"读取失败：{e}"
+        return result
 
+    result["modes"] = modes
+    result["success"] = len(modes) > 0
+    result["note"] = f"从 .pch 文件提取了 {len(modes)} 个模态"
     return result
 
 
 def parse_pch_frequencies(pch_path: Path | str) -> dict[str, Any]:
     """
     从 .pch 文件中快速提取频率表（无需解析全部位移）。
+
+    MxSim 的 .pch 格式：
+      $EIGENVALUE =  2.116146E-06  MODE =     1
+      $EIGENVALUE =  5.391225E-06  MODE =     2
+      ...
 
     返回：
       {
@@ -329,14 +305,14 @@ def parse_pch_frequencies(pch_path: Path | str) -> dict[str, Any]:
         with open(pch_path, "r", encoding="utf-8", errors="ignore") as f:
             lines = f.readlines()
 
-        import re
         for line in lines:
-            # 寻找 Mode N (XXXX.X Hz) 的模式
-            m = re.search(r"Mode\s+(\d+)\s+\([\s]*(\d+\.?\d*)\s*Hz", line, re.IGNORECASE)
-            if m:
-                mode_num = int(m.group(1))
-                freq = float(m.group(2))
-                result["frequencies"].append((mode_num, freq))
+            m = _EIG_RE.match(line.strip())
+            if not m:
+                continue
+            lam = float(m.group(1))
+            mode = int(m.group(2))
+            freq = math.sqrt(lam) / (2.0 * math.pi) if lam > 0 else 0.0
+            result["frequencies"].append((mode, freq))
 
         result["success"] = len(result["frequencies"]) > 0
         result["note"] = f"从 .pch 文件提取了 {len(result['frequencies'])} 个频率"
