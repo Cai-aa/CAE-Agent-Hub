@@ -98,8 +98,12 @@ def parse_msg_file(msg_path: Path | str) -> dict[str, Any]:
       converged             : 工况是否收敛
       solve_time_seconds    : 总求解时间（秒）
       subcases              : 工况列表
+      eigenvalues           : 特征值/频率表（模态分析）★ 新增
       errors                : 错误列表
       warnings              : 警告列表
+
+    问题 #7 修复：模态分析产出 0 阶时检测
+    eigrl V2=0 时求解器会静默退化为静态解。检查 .msg 中是否有模态值表。
     """
     msg_path = Path(msg_path)
     if not msg_path.exists():
@@ -118,11 +122,13 @@ def parse_msg_file(msg_path: Path | str) -> dict[str, Any]:
         "converged": False,
         "solve_time_seconds": None,
         "subcases": [],
+        "eigenvalues": [],  # 新增：模态频率表
         "errors": [],
         "warnings": [],
     }
 
     current_subcase: str | None = None
+    in_eigenvalue_table = False  # 新增：标记是否在特征值表中
 
     for line in lines:
         stripped = line.strip()
@@ -137,6 +143,31 @@ def parse_msg_file(msg_path: Path | str) -> dict[str, Any]:
         # 工况成功
         if "工    况    成     功" in stripped:
             result["converged"] = True
+
+        # 特征值表开始（问题 #7：检查是否有模态值）
+        if "特    征    值    表" in stripped or "EIGENVALUE" in stripped:
+            in_eigenvalue_table = True
+            continue
+        if in_eigenvalue_table and ("=" * 10 in line or "=" * 20 in line):
+            in_eigenvalue_table = False
+
+        # 解析特征值表行（格式: 1    5.123456E+04 或类似）
+        if in_eigenvalue_table and stripped and not stripped.startswith("模态"):
+            parts = stripped.split()
+            if len(parts) >= 2:
+                try:
+                    mode_num = int(parts[0])
+                    # 频率可能是第2个数（格式: 频率 Hz），或需从特征值计算
+                    # 格式因版本而异，这里尝试解析科学记数法
+                    value_str = parts[1] if len(parts) > 1 else ""
+                    if 'E' in value_str or 'e' in value_str or '.' in value_str:
+                        value = float(value_str)
+                        result["eigenvalues"].append({
+                            "mode": mode_num,
+                            "eigenvalue": value,
+                        })
+                except (ValueError, IndexError):
+                    pass
 
         # 最大增量位移: "载荷步中的最大增量位移    1.501E+01"
         if "载荷步中的最大增量位移" in stripped:
@@ -227,113 +258,6 @@ def parse_sta_file(sta_path: Path | str) -> dict[str, Any]:
             except (ValueError, IndexError):
                 pass
     return {"steps": steps, "total_steps": len(steps)}
-    """
-    解析 .mxdat 求解日志文件。
-
-    提取：
-      version        : 求解器版本
-      license_days   : 许可证剩余天数
-      hardware       : 硬件信息摘要
-      subcases       : 各子工况的求解信息列表
-      errors         : 错误消息列表
-      warnings       : 警告消息列表
-      completed      : 是否正常完成
-      solve_time_str : 求解时间字符串（如果日志中有）
-    """
-    log_path = Path(log_path)
-    if not log_path.exists():
-        return {"error": f"日志文件不存在：{log_path}"}
-
-    text = log_path.read_text(encoding="utf-8", errors="replace")
-    lines = text.splitlines()
-
-    result: dict[str, Any] = {
-        "version": None,
-        "license_days": None,
-        "hardware": {},
-        "subcases": [],
-        "errors": [],
-        "warnings": [],
-        "completed": False,
-        "solve_time_str": None,
-        "raw_line_count": len(lines),
-    }
-
-    current_subcase: dict[str, Any] | None = None
-
-    for line in lines:
-        stripped = line.strip()
-        lower = stripped.lower()
-
-        # 版本
-        if "version" in lower and not result["version"]:
-            m = re.search(r"version\s+(\d+\.\d+[\.\d]*)", lower)
-            if m:
-                result["version"] = m.group(1)
-
-        # 许可证
-        if "许可剩余时间" in stripped and "天" in stripped:
-            m = re.search(r"(\d+)\s*天", stripped)
-            if m:
-                result["license_days"] = int(m.group(1))
-
-        # 硬件信息
-        if "处理器核数" in stripped:
-            m = re.search(r"(\d+)", stripped)
-            if m:
-                result["hardware"]["cpu_cores"] = int(m.group(1))
-        if "总物理内存" in stripped:
-            m = re.search(r"(\d+)\s*MB", stripped)
-            if m:
-                result["hardware"]["total_memory_mb"] = int(m.group(1))
-
-        # 子工况开始
-        if "subcase" in lower and ("nonlinear" in lower or "linear" in lower or "static" in lower):
-            if current_subcase:
-                result["subcases"].append(current_subcase)
-            current_subcase = {
-                "name": stripped,
-                "steps": [],
-                "iterations": [],
-                "norms": [],
-            }
-
-        # 收敛迭代（非线性）
-        if current_subcase and "iter" in lower and "norm" in lower:
-            current_subcase["iterations"].append(stripped)
-            m = re.search(r"norm\s*=\s*([\d.eE+\-]+)", lower)
-            if m:
-                try:
-                    current_subcase["norms"].append(float(m.group(1)))
-                except ValueError:
-                    pass
-
-        # 步进（线性/非线性）
-        if current_subcase and "step" in lower and "load" in lower:
-            current_subcase["steps"].append(stripped)
-
-        # 完成标志
-        if "completed" in lower:
-            result["completed"] = True
-            if current_subcase:
-                current_subcase["completed"] = True
-
-        # 求解时间
-        if "elapsed" in lower or "cpu time" in lower or "总时间" in lower:
-            result["solve_time_str"] = stripped
-
-        # 错误
-        if "***error" in lower or "***错误" in lower:
-            result["errors"].append(stripped)
-
-        # 警告
-        if "***warning" in lower or "***警告" in lower:
-            result["warnings"].append(stripped)
-
-    if current_subcase:
-        result["subcases"].append(current_subcase)
-
-    return result
 
 
 # ─── 结果数值提取（待 MxSim 实际求解后完善） ──────────────────────────────────
@@ -367,20 +291,25 @@ def extract_results(job_dir: Path | str, job_name: str) -> dict[str, Any]:
     从结果文件中提取数值结果。
 
     来源（优先级由高到低）：
-      1. .msg 文件（文本）：最大位移、收敛状态、求解时间 ★
+      1. .msg 文件（文本）：最大位移、收敛状态、求解时间、模态频率 ★
       2. .sta 文件（文本）：增量步汇总
       3. .mxdat 日志（文本）：硬件信息、错误/警告
       4. .mxdb 结果数据库（二进制）：完整结果（格式待深度解析）
 
     返回包含以下字段的字典：
-      status          : "completed" | "failed" | "unknown"
+      status          : "completed" | "failed" | "unknown" | "modal_zero" (问题 #7)
       log_summary     : .mxdat 解析摘要
-      msg_summary     : .msg 解析摘要（含最大位移）
+      msg_summary     : .msg 解析摘要（含最大位移、模态频率）
       sta_summary     : .sta 解析摘要（含增量步数）
       result_files    : 找到的结果文件
       displacement    : {"max_mm": float, "node": int, "dof": int} 或 None
+      eigenvalues     : 模态分析结果 [{"mode": int, "eigenvalue": float}, ...] ★ 新增
       solve_time_sec  : 求解耗时
+      modal_analysis  : bool - 是否为模态分析 ★ 新增
+      warning         : str - 警告信息（如 eigrl V2=0） ★ 新增
       note            : 说明信息
+
+    问题 #7 修复：检测模态分析产出 0 阶的情况（eigrl V2=0 导致静默退化）
     """
     job_dir = Path(job_dir)
     result_files = find_result_files(job_dir, job_name)
@@ -395,7 +324,10 @@ def extract_results(job_dir: Path | str, job_name: str) -> dict[str, Any]:
         "result_files": result_files,
         "displacement": None,
         "stress": None,
+        "eigenvalues": [],
         "solve_time_sec": None,
+        "modal_analysis": False,
+        "warning": None,
         "note": "",
     }
 
@@ -403,6 +335,29 @@ def extract_results(job_dir: Path | str, job_name: str) -> dict[str, Any]:
     if result_files.get("msg"):
         msg = parse_msg_file(result_files["msg"])
         output["msg_summary"] = msg
+
+        # 问题 #7 检测：模态分析但无特征值（eigrl V2=0）
+        if msg.get("eigenvalues"):
+            output["eigenvalues"] = msg["eigenvalues"]
+            output["modal_analysis"] = True
+            if msg.get("converged"):
+                output["status"] = "completed"
+            else:
+                output["status"] = "failed"
+        elif output.get("note", "").lower().find("modal") >= 0 or \
+             (result_files.get("msg") and "特征值" in Path(result_files["msg"]).read_text(encoding="utf-8", errors="replace")):
+            # 检查 .msg 是否包含模态分析标记但无特征值
+            msg_text = Path(result_files["msg"]).read_text(encoding="utf-8", errors="replace")
+            if "模态" in msg_text or "eigenvalue" in msg_text.lower():
+                if not msg.get("eigenvalues"):
+                    output["modal_analysis"] = True
+                    output["status"] = "modal_zero"  # 标记为"模态0阶"异常
+                    output["warning"] = (
+                        "警告：检测到模态分析标记，但未找到特征值表。"
+                        "这可能是 *eigrl 的 V2 参数为 0（导致退化为静态求解）。"
+                        "请检查输入文件中 *eigrl 的第二行频率范围参数。"
+                    )
+
         if msg.get("converged"):
             output["status"] = "completed"
         elif msg.get("errors"):

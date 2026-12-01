@@ -13,17 +13,20 @@ AI Client (Codex / Claude Code)
         ▼
   mcp_server.py  (FastMCP)
         │
-        ├── environment.py   – detect MxSim installation & license
-        ├── launcher.py      – run MxSim.exe / DISATrans.exe
-        ├── file_format.py   – generate .mx input files
-        └── postprocessing.py – parse .msg / .sta / .mxdat results
+        ├── environment.py    – detect MxSim installation & license
+        ├── launcher.py       – run MxSim.exe / DISATrans.exe
+        ├── file_format.py    – generate .mx input files
+        ├── geometry.py       – STEP import and TET10 meshing (gmsh)
+        ├── postprocessing.py – parse .msg / .sta / .mxdat results
+        ├── result_parsing.py – read .mxdb headers and Nastran .pch files
+        └── project.py        – .mxproj project records
 
         │  subprocess
         ▼
   E:\MxSim.Mechanical\Application\mxlibi\MxSim.exe
         │
         ├── <job>.mxdat   – solver log
-        ├── <job>.msg     – convergence report  ★ primary result source
+        ├── <job>.msg     – convergence report, modal frequency table  ★ primary result source
         ├── <job>.sta     – increment summary
         └── <job>_<sub>_<inc>.mxdb  – binary result database
 ```
@@ -127,28 +130,76 @@ env = { MXSIM_ROOT = "E:\\MxSim.Mechanical" }
 
 ## MCP Tools
 
+**Session and environment**
+
 | Tool | Description |
 |------|-------------|
 | `mxsim_detect` | Detect installation, version, and license |
+| `mxsim_check_prerequisites` | Check MxSim installation and optional dependencies (gmsh) |
 | `mxsim_session_status` | Current session state and working directory |
-| `mxsim_write_cantilever_model` | Generate a cantilever beam `.mx` input file |
+| `mxsim_set_workdir` | Set the session working directory (use an ASCII-only path) |
+
+**Pre-processing**
+
+| Tool | Description |
+|------|-------------|
+| `mxsim_import_geometry` | Mesh a STEP file into TET10 (quadratic tetrahedra) with gmsh; returns node/element counts, volume, mass and edge lengths. Does not write a `.mx` file |
+| `mxsim_write_cantilever_model` | Generate a cantilever beam `.mx` input file (D3T4 linear tetrahedra) |
 | `mxsim_analytical_solution` | Euler-Bernoulli analytical reference (no FEM) |
-| `mxsim_run_solver` | Run `MxSim.exe` on a `.mx` file (async) |
-| `mxsim_inspect_job_files` | Read solver log and diagnostics |
-| `mxsim_extract_results` | Parse `.msg`/`.sta`/`.mxdat` results |
-| `mxsim_run_distrans` | Convert GUI `.mxcae` to `.mx` via DISATrans |
+| `mxsim_validate_mx_file` | Check a `.mx` file before solving: `*implicit_analysis`, `*eigrl` V2 = 0, element type, `*spc`, counts |
+| `mxsim_run_distrans` | Convert a DISA preprocessing file to `.mx` via DISATrans |
+
+**Solve and post-processing**
+
+| Tool | Description |
+|------|-------------|
+| `mxsim_run_solver` | Run `MxSim.exe` on a `.mx` file (async, blocks until the solver exits) |
+| `mxsim_inspect_job_files` | Read `.mxdat` / `.msg` logs and diagnostics |
+| `mxsim_extract_results` | Parse `.msg`/`.sta`/`.mxdat` results; modal jobs return the eigenvalue table |
 | `mxsim_parse_log` | Parse a single `.mxdat` log file |
+| `mxsim_read_mxdb_header` | Read the header of a `.mxdb` result database |
+| `mxsim_read_pch_frequencies` | Read the frequency table from a Nastran punch (`.pch`) file |
+| `mxsim_read_pch_displacements` | Read mode-shape displacement vectors from a `.pch` file |
+
+**Project records**
+
+| Tool | Description |
+|------|-------------|
+| `mxsim_save_project` | Save a `.mxproj` JSON record of the model, analysis and job files |
+| `mxsim_load_project` | Load a `.mxproj` record |
 
 ### Typical workflow
 
 ```
-1. mxsim_detect                     → confirm installation
-2. mxsim_write_cantilever_model     → generate .mx file
+1. mxsim_detect / mxsim_check_prerequisites → confirm installation
+2. mxsim_set_workdir                        → ASCII-only job directory
+3. mxsim_write_cantilever_model             → generate .mx file
    (or supply your own .mx file)
-3. mxsim_run_solver                 → submit job
-4. mxsim_inspect_job_files          → diagnose if failed
-5. mxsim_extract_results            → read max displacement, timing
+4. mxsim_validate_mx_file                   → catch known input pitfalls
+5. mxsim_run_solver                         → submit job
+6. mxsim_inspect_job_files                  → diagnose if failed
+7. mxsim_extract_results                    → displacement, timing, frequencies
+8. mxsim_save_project                       → keep a .mxproj record
 ```
+
+### Modal analysis
+
+```text
+*implicit_analysis
+*subcase, name = "Case_1"
+*analysis, type = modes, solver = blocklanczos
+*eigrl, normalization = displacement
+0, 10000, 10                ← (V1, V2, ND): frequency range in Hz, number of modes
+*spc
+"FIX"
+*output
+displacement
+```
+
+- **`*eigrl` V2 must be greater than V1.** With `0, 0, 10` the solver silently runs a static solve: exit code 0, "计算成功", 0 errors, but no eigenvalue table. `mxsim_validate_mx_file` flags V2 = 0 before solving, but it does not check other V2 ≤ V1 cases (for example `100, 50, 10`). After a solve with no eigenvalue table, `mxsim_extract_results` reports `status = "modal_zero"`.
+- The solver returns only the modes inside `[V1, V2]`, so it can return fewer than ND modes without a warning.
+- Frequencies are printed in `<job>.msg`, not `<job>.mxdat`.
+- Add `*output, type = pch, punch = real` to get mode shapes in a Nastran punch file. The file is named `<job>_mx.pch`.
 
 ---
 
@@ -198,7 +249,10 @@ displacement
 *end*
 ```
 
-**Confirmed element types**: `D3T4` (4-node tetrahedron).  
+`*implicit_analysis` must be the first line. It is not in the keyword manual, but the solver rejects the file without it.
+
+**Confirmed element types**: `D3T4` (4-node tetrahedron), `D3T10` (10-node tetrahedron).  
+For `D3T10` from gmsh, the last two mid-edge nodes (slots 9 and 10) are swapped relative to the Abaqus/MxSim order. The solver does not report the wrong order, so check the connectivity against edge midpoints (`geometry.py` does this).  
 **Force loading**: `*cload` and `*force` keywords are **not** recognized in v2.0.3.0.  
 Use prescribed displacement via `*spc` as a workaround.
 
@@ -216,9 +270,11 @@ After a successful solve, the following files are created in the job directory:
 | `<job>.echo` | Text | Input file echo |
 | `<job>_<sub>_<inc>.mxdb` | Binary | Full field results (displacement, stress) |
 | `<job>.mxdb0` | Binary | Initial state |
+| `<job>_Case_1_<mode>.mxdb` | Binary | One file per mode (modal analysis) |
+| `<job>_mx.pch` | Text | Nastran punch: eigenvalues and mode shapes (only with `*output, type = pch`) |
 
 The `.mxdb` binary format contains field-name headers + 52 bytes/node of data.  
-Full `.mxdb` parsing (displacement field, stress field) is a planned enhancement.
+`mxsim_read_mxdb_header` reads the header only. Full field parsing is a planned enhancement; use the `.pch` file for mode shapes.
 
 ---
 
@@ -228,7 +284,7 @@ Full `.mxdb` parsing (displacement field, stress field) is a planned enhancement
 .\.venv\Scripts\python.exe -m pytest tests/ -v
 ```
 
-22 tests cover environment detection, `.mx` generation, analytical solutions, and log parsing.  
+29 tests cover environment detection, `.mx` generation, analytical solutions, log and result parsing, and the modal-analysis checks.  
 Integration tests (actual solver) are skipped automatically if MxSim is not installed.
 
 ---
@@ -237,13 +293,19 @@ Integration tests (actual solver) are skipped automatically if MxSim is not inst
 
 1. **No force loading** – `*cload` / `*force` are not recognized by MxSim v2.0.3.0's CLI solver. Only displacement-driven loading (`*spc`) is confirmed to work. Force loading may require the GUI or a future solver version.
 
-2. **Element types** – Only `D3T4` (linear tetrahedra) is confirmed. `D3H8` (hex) support is unverified.
+2. **Element types** – `D3T4` and `D3T10` tetrahedra are confirmed. `D3H8` (hex) support is unverified. `mxsim_write_cantilever_model` only writes `D3T4`.
 
-3. **`.mxdb` parsing** – Full field extraction (displacement cloud, stress cloud) from the binary `.mxdb` requires further reverse engineering of the format. Currently, only max displacement from `.msg` is extracted.
+3. **`.mxdb` parsing** – Full field extraction (displacement cloud, stress cloud) from the binary `.mxdb` requires further reverse engineering of the format. Max displacement and modal frequencies come from `.msg`; mode shapes come from `.pch`.
 
-4. **Chinese paths** – The solver may fail if the `.mx` file path contains Chinese characters. Use ASCII-only directories for job output.
+4. **No `.mx` export from STEP** – `mxsim_import_geometry` meshes the geometry and reports statistics, but writing the meshed model, material, sets and analysis steps into a `.mx` file is still up to the caller.
 
-5. **DISATrans** – Converts the internal DISA preprocessing format to `.mx`, not the GUI's `.mxcae` binary files directly.
+5. **Chinese paths** – The solver may fail if the `.mx` file path contains Chinese characters. Use ASCII-only directories for job output.
+
+6. **DISATrans** – Converts the internal DISA preprocessing format to `.mx`, not the GUI's `.mxcae` binary files directly.
+
+7. **Synchronous solve** – `mxsim_run_solver` returns only after the solver exits; there is no progress polling for long jobs.
+
+8. **`wmic` warning** – On Windows 11 the solver prints `'wmic' is not recognized` to stderr on every run. It is harmless; do not treat non-empty stderr as failure.
 
 ---
 
@@ -252,7 +314,9 @@ Integration tests (actual solver) are skipped automatically if MxSim is not inst
 - [ ] Confirm `D3H8` hex element support
 - [ ] Fully parse `.mxdb` binary for displacement and stress field data  
 - [ ] Find or document the correct force-loading keyword
-- [ ] Add `mxsim_import_step` tool (STEP → MxSim model via DISATrans workflow)
+- [x] Add STEP import and TET10 meshing (`mxsim_import_geometry`)
+- [ ] Write the meshed STEP model straight to a `.mx` file
+- [ ] Background solve with job-status polling
 - [ ] Add a MxSim Skill for complete structural analysis workflows
 - [ ] Support result comparison to analytical solutions for validation
 

@@ -33,13 +33,17 @@ def _parse_progress(lines: list[str]) -> dict[str, Any]:
       COMPLETED SUBCASE  1
 
     返回 {"step": int, "iteration": int, "norm": float,
-           "completed": bool, "errors": list[str], "warnings": list[str]}
+           "completed": bool, "success": bool, "errors": list[str], "warnings": list[str]}
+
+    问题 #10 修复：中文关键词支持
+    MxSim 打印中文"计算成功"、"工况成功"、"完成"等，需要额外检测。
     """
     info: dict[str, Any] = {
         "step": None,
         "iteration": None,
         "norm": None,
         "completed": False,
+        "success": False,  # 新增：是否成功（从中文关键词判断）
         "errors": [],
         "warnings": [],
     }
@@ -73,7 +77,12 @@ def _parse_progress(lines: list[str]) -> dict[str, Any]:
                             info["norm"] = float(sub[1].split()[0])
                         except (ValueError, IndexError):
                             pass
-        elif "completed" in lower or "complete" in lower:
+        elif "completed" in lower or "complete" in lower or "成功" in line:
+            info["completed"] = True
+
+        # 新增：从中文关键词判断成功
+        if "计算成功" in line or "工况成功" in line or "工况完成" in line:
+            info["success"] = True
             info["completed"] = True
     return info
 
