@@ -1,0 +1,24 @@
+[project]
+name = "peripilot"
+version = "0.1.0"
+description = "PeriPilot: deterministic kernel for Peridigm fracture simulations (P1 profile)"
+requires-python = ">=3.11"
+dependencies = ["netCDF4>=1.7", "numpy>=2", "PyYAML>=6", "scipy>=1.11", "jsonschema>=4"]
+
+[project.optional-dependencies]
+test = ["pytest>=8", "mcp>=2,<3"]
+mcp = ["mcp>=2,<3"]
+plot = ["matplotlib>=3.8"]
+
+[project.scripts]
+peri = "peripilot.cli:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+peripilot = ["render_exodus.py", "schema/*.json", "local-env.sh"]

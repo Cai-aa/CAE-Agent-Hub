@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "peripilot/casespec-0.1",
+  "title": "PeriPilot CaseSpec v0.1 (profile P1)",
+  "type": "object",
+  "required": ["spec_id", "revision", "parent_revision", "status", "profile", "frozen_hash", "protected", "numerics", "env"],
+  "additionalProperties": false,
+  "$defs": {
+    "field": {
+      "type": "object",
+      "required": ["value", "source", "status"],
+      "additionalProperties": false,
+      "properties": {
+        "value": {},
+        "source": {"enum": ["user", "derived", "recommended_confirmed", "profile_default", null]},
+        "status": {"enum": ["confirmed", "assumed", "unknown"]},
+        "rule": {"type": "string", "pattern": "^R-[A-Z]+-[0-9]{2}$"},
+        "unit": {"type": "string"},
+        "note": {"type": "string"},
+        "quote": {"type": "string"}
+      },
+      "allOf": [
+        {"if": {"properties": {"status": {"const": "unknown"}}},
+         "then": {"properties": {"value": {"const": null}, "source": {"const": null}}},
+         "else": {"properties": {"source": {"type": "string"}}}},
+        {"if": {"properties": {"source": {"const": "derived"}}}, "then": {"required": ["rule"]}}
+      ]
+    },
+    "fields": {"type": "object", "additionalProperties": {"$ref": "#/$defs/field"}},
+    "fieldlist": {"type": "array", "items": {"$ref": "#/$defs/field"}}
+  },
+  "properties": {
+    "spec_id": {"type": "string", "pattern": "^[A-Za-z0-9_.-]+$"},
+    "revision": {"type": "integer", "minimum": 1},
+    "parent_revision": {"type": ["integer", "null"]},
+    "status": {"enum": ["draft", "frozen"]},
+    "profile": {"const": "P1-LPS-critical-stretch"},
+    "frozen_hash": {"type": ["string", "null"]},
+    "protected": {
+      "type": "object",
+      "required": ["geometry", "precrack", "material", "model", "loading", "constraints", "qoi", "acceptance"],
+      "additionalProperties": false,
+      "properties": {
+        "geometry": {"$ref": "#/$defs/fields"},
+        "precrack": {"$ref": "#/$defs/field"},
+        "material": {"type": "object", "required": ["rho", "E", "nu", "G0"], "additionalProperties": false,
+                     "properties": {"rho": {"$ref": "#/$defs/field"}, "E": {"$ref": "#/$defs/field"},
+                                    "nu": {"$ref": "#/$defs/field"}, "G0": {"$ref": "#/$defs/field"}}},
+        "model": {"type": "object", "required": ["constitutive", "influence", "damage", "horizon", "s0"],
+                  "additionalProperties": false,
+                  "properties": {"constitutive": {"$ref": "#/$defs/field"}, "influence": {"$ref": "#/$defs/field"},
+                                 "damage": {"$ref": "#/$defs/field"}, "horizon": {"$ref": "#/$defs/field"},
+                                 "s0": {"$ref": "#/$defs/field"}}},
+        "loading": {"$ref": "#/$defs/fieldlist"},
+        "constraints": {"$ref": "#/$defs/fieldlist"},
+        "qoi": {"$ref": "#/$defs/field"},
+        "acceptance": {"$ref": "#/$defs/field"}
+      }
+    },
+    "numerics": {"type": "object", "required": ["h", "dt_safety", "dt_fixed", "t_final", "output_every"],
+                 "additionalProperties": false,
+                 "properties": {"h": {"$ref": "#/$defs/field"}, "dt_safety": {"$ref": "#/$defs/field"},
+                                "dt_fixed": {"$ref": "#/$defs/field"}, "t_final": {"$ref": "#/$defs/field"},
+                                "output_every": {"$ref": "#/$defs/field"}}},
+    "env": {"type": "object", "required": ["peridigm_build", "mpi_ranks"], "additionalProperties": false,
+            "properties": {"peridigm_build": {"$ref": "#/$defs/field"}, "mpi_ranks": {"$ref": "#/$defs/field"}}}
+  }
+}

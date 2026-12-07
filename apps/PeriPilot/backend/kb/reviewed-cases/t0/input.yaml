@@ -1,0 +1,43 @@
+Peridigm:
+  Discretization:
+    Type: Text File
+    Input Mesh File: points.txt
+  Materials:
+    Material:
+      Material Model: Elastic
+      Density: 2440.0
+      Bulk Modulus: 42857142857.14285
+      Shear Modulus: 29508196721.311478
+  Blocks:
+    Block:
+      Block Names: block_1
+      Material: Material
+      Horizon: 0.003015
+  Boundary Conditions:
+    A Node Set: ns_A.txt
+    A:
+      Type: Initial Displacement
+      Node Set: A Node Set
+      Coordinate: x
+      Value: -1e-07
+    B Node Set: ns_B.txt
+    B:
+      Type: Initial Displacement
+      Node Set: B Node Set
+      Coordinate: x
+      Value: 1e-07
+  Solver:
+    Initial Time: 0.0
+    Final Time: 9.99476e-07
+    Verlet:
+      Fixed dt: 2.49869e-10
+  Output:
+    Output File Type: ExodusII
+    Output Filename: out
+    Output Frequency: 1
+    Output Variables:
+      Displacement: true
+      Force_Density: true
+      Number_Of_Neighbors: true
+      Velocity: true
+      Volume: true

@@ -102,6 +102,7 @@ Choose an adapter by application. Each README covers installation, client config
 | [PyAnsys MCP collection](MCP/Ansys/PyAnsys) | Specialized PyAnsys adapters with individual documentation |
 | [Adams](MCP/Adams/README.md) | Rigid-body mechanisms and bounded batch jobs; native numeric checks passed, live integration unverified ([validation](MCP/Adams/VALIDATION.md)) |
 | [Peridigm](MCP/Peridigm) | Prototype with verified profiles for peridynamics and damage-result replay |
+| [PeriPilot (Desktop Agent App)](apps/PeriPilot) | Standalone Peridigm desktop agent workbench with 8-block YAML convergence, ParaView-style 3D viewport, and embedded P1 evidence/guardrails |
 
 **Skills:** [Full index](Skill/README.md) · [Abaqus workflows](Skill/abaqus/README.md) · [Ansys structural workflow](Skill/Ansys/ansys-structural-workbench) · [Cylinder O-grid](Skill/General/cylinder-o-grid)
 
@@ -260,6 +261,8 @@ CAE-Agent-Hub/
       optimization/
       reference/
   Subagent/
+  apps/
+    PeriPilot/     # Standalone Peridigm desktop agent (backend + Electron/React/Three.js desktop)
   models/
   viewer/
   assets/readme/   # Curated figures and provenance
