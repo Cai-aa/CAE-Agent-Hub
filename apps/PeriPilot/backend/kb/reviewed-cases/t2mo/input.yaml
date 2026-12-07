@@ -1,0 +1,63 @@
+Peridigm:
+  Discretization:
+    Type: Text File
+    Input Mesh File: points.txt
+    Bond Filters:
+      Precrack:
+        Type: Rectangular_Plane
+        Normal_X: 0.0
+        Normal_Y: 1.0
+        Normal_Z: 0.0
+        Lower_Left_Corner_X: 0.01995
+        Lower_Left_Corner_Y: 0.027
+        Lower_Left_Corner_Z: -0.0005
+        Bottom_Unit_Vector_X: 1.0
+        Bottom_Unit_Vector_Y: 0.0
+        Bottom_Unit_Vector_Z: 0.0
+        Bottom_Length: 0.010100000000000001
+        Side_Length: 0.0025
+  Materials:
+    Material:
+      Material Model: Elastic
+      Density: 8000.0
+      Bulk Modulus: 192000000000.0
+      Shear Modulus: 72000000000.0
+  Damage Models:
+    Damage:
+      Damage Model: Critical Stretch
+      Critical Stretch: 0.015175691667718526
+  Blocks:
+    Block:
+      Block Names: block_1
+      Material: Material
+      Horizon: 0.0015075
+      Damage Model: Damage
+  Boundary Conditions:
+    top Node Set: ns_top.txt
+    top:
+      Type: Prescribed Displacement
+      Node Set: top Node Set
+      Coordinate: y
+      Value: 20.0*t
+    bottom Node Set: ns_bottom.txt
+    bottom:
+      Type: Prescribed Displacement
+      Node Set: bottom Node Set
+      Coordinate: y
+      Value: -20.0*t
+  Solver:
+    Initial Time: 0.0
+    Final Time: 1.6707e-05
+    Verlet:
+      Safety Factor: 0.8
+  Output:
+    Output File Type: ExodusII
+    Output Filename: out
+    Output Frequency: 1
+    Output Variables:
+      Damage: true
+      Displacement: true
+      Force_Density: true
+      Number_Of_Neighbors: true
+      Velocity: true
+      Volume: true

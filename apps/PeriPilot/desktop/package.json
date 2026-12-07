@@ -1,0 +1,32 @@
+{
+  "name": "peripilot-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "PeriPilot Paper 13 Companion Desktop Workbench (Windows Electron + React + Three.js + WSL Peridigm Bridge)",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "dev:renderer": "vite --port 5173 --strictPort",
+    "build:renderer": "tsc --noEmit && vite build",
+    "electron": "electron .",
+    "dev": "concurrently -k \"npm run dev:renderer\" \"wait-on http://127.0.0.1:5173 && set ELECTRON_DEV_URL=http://127.0.0.1:5173&& electron .\"",
+    "start": "npm run build:renderer && electron ."
+  },
+  "dependencies": {
+    "lucide-react": "^0.469.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "three": "^0.170.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "@types/react": "^18.3.18",
+    "@types/react-dom": "^18.3.5",
+    "@types/three": "^0.170.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "concurrently": "^9.1.0",
+    "electron": "^33.2.1",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.5",
+    "wait-on": "^8.0.1"
+  }
+}

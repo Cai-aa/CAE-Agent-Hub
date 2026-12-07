@@ -102,6 +102,7 @@ Re≈498；细网格全管静压降2.93381 Pa。<br>
 | [PyAnsys MCP collection](MCP/Ansys/PyAnsys) | 各PyAnsys专用适配器及其独立说明 |
 | [Adams](MCP/Adams/README.zh-CN.md) | 刚体机构与有界批处理；原生数值检查通过，live连接尚未验证（[验证记录](MCP/Adams/VALIDATION.md)） |
 | [Peridigm](MCP/Peridigm) | 原型；限定模板已验证的近场动力学与损伤结果回放 |
+| [PeriPilot（独立桌面智能体）](apps/PeriPilot/README.zh-CN.md) | 独立 Peridigm 仿真智能体与 Electron/Three.js 桌面工作台，支持 8 功能块 YAML 自主收敛、3D 几何/云图与内敛 P1 证据链审计 |
 
 **Skills：** [完整索引](Skill/README.zh-CN.md) · [Abaqus分析流程](Skill/abaqus/README.zh-CN.md) · [Ansys结构工作流](Skill/Ansys/ansys-structural-workbench) · [通用圆柱O-grid](Skill/General/cylinder-o-grid)
 
@@ -254,6 +255,8 @@ CAE-Agent-Hub/
       optimization/
       reference/
   Subagent/
+  apps/
+    PeriPilot/     # 独立 Peridigm 桌面智能体（backend 内核 + Electron/React/Three.js 桌面端）
   models/
   viewer/
   assets/readme/   # 精选结果图与来源记录

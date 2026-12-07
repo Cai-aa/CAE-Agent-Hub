@@ -1,0 +1,191 @@
+{
+ "spec_id": "t2",
+ "revision": 1,
+ "parent_revision": null,
+ "status": "frozen",
+ "profile": "P1-LPS-critical-stretch",
+ "frozen_hash": "50d118ccff3049dc7e0ffc5344a5faf5e60df4bdc28d1f2c804684ba25b5531d",
+ "protected": {
+  "geometry": {
+   "type": {
+    "value": "box",
+    "source": "user",
+    "status": "confirmed"
+   },
+   "Lx": {
+    "value": 0.05,
+    "source": "user",
+    "status": "confirmed",
+    "unit": "m"
+   },
+   "Ly": {
+    "value": 0.05,
+    "source": "user",
+    "status": "confirmed",
+    "unit": "m"
+   },
+   "Lz": {
+    "value": 0.003,
+    "source": "user",
+    "status": "confirmed",
+    "unit": "m"
+   }
+  },
+  "precrack": {
+   "value": {
+    "x0": 0.0,
+    "y0": 0.025,
+    "length": 0.01,
+    "normal": "y"
+   },
+   "source": "user",
+   "status": "confirmed",
+   "unit": "m"
+  },
+  "material": {
+   "rho": {
+    "value": 2440.0,
+    "source": "user",
+    "status": "confirmed",
+    "unit": "kg/m3",
+    "note": "soda-lime glass, Ha & Bobaru (2010)"
+   },
+   "E": {
+    "value": 72000000000.0,
+    "source": "user",
+    "status": "confirmed",
+    "unit": "Pa"
+   },
+   "nu": {
+    "value": 0.22,
+    "source": "user",
+    "status": "confirmed",
+    "note": "3D LPS needs nu; the 2D bond-based paper does not"
+   },
+   "G0": {
+    "value": 3.8,
+    "source": "user",
+    "status": "confirmed",
+    "unit": "J/m2"
+   }
+  },
+  "model": {
+   "constitutive": {
+    "value": "lps_elastic",
+    "source": "user",
+    "status": "confirmed"
+   },
+   "influence": {
+    "value": "one",
+    "source": "user",
+    "status": "confirmed"
+   },
+   "damage": {
+    "value": "critical_stretch",
+    "source": "user",
+    "status": "confirmed"
+   },
+   "horizon": {
+    "value": 0.003015,
+    "source": "user",
+    "status": "confirmed",
+    "unit": "m"
+   },
+   "s0": {
+    "value": 0.00012069245170805246,
+    "source": "derived",
+    "status": "assumed",
+    "rule": "R-CAL-01",
+    "unit": "1",
+    "note": "s0 = sqrt(G0 / ((3*mu + (3/4)**4 * (K - 5*mu/3)) * delta))"
+   }
+  },
+  "loading": [
+   {
+    "value": {
+     "name": "top",
+     "region": "y >= 0.046",
+     "type": "velocity",
+     "dir": "y",
+     "value": 0.1
+    },
+    "source": "user",
+    "status": "confirmed",
+    "note": "m/s"
+   }
+  ],
+  "constraints": [
+   {
+    "value": {
+     "name": "bottom",
+     "region": "y <= 0.004",
+     "type": "fixed",
+     "dir": "y"
+    },
+    "source": "user",
+    "status": "confirmed"
+   }
+  ],
+  "qoi": {
+   "value": [
+    "reaction_force",
+    "crack_initiation_time",
+    "crack_tip_history",
+    "damage_field"
+   ],
+   "source": "user",
+   "status": "confirmed"
+  },
+  "acceptance": {
+   "value": {
+    "damage_reconstruction": true
+   },
+   "source": "user",
+   "status": "confirmed"
+  }
+ },
+ "numerics": {
+  "h": {
+   "value": 0.001,
+   "source": "user",
+   "status": "confirmed",
+   "unit": "m"
+  },
+  "dt_safety": {
+   "value": 0.8,
+   "source": "profile_default",
+   "status": "confirmed"
+  },
+  "dt_fixed": {
+   "value": null,
+   "source": "profile_default",
+   "status": "confirmed",
+   "note": "Peridigm estimate x safety"
+  },
+  "t_final": {
+   "value": 6e-05,
+   "source": "user",
+   "status": "confirmed",
+   "unit": "s"
+  },
+  "output_every": {
+   "value": 1,
+   "source": "profile_default",
+   "status": "confirmed",
+   "note": "every step: damage reconstruction"
+  }
+ },
+ "env": {
+  "peridigm_build": {
+   "value": "980306442dd9bc8df65d3f6f56784166a8f0576836901cc1853eff658cfe1dfb",
+   "source": "profile_default",
+   "status": "confirmed",
+   "note": "WP0.1 build record"
+  },
+  "mpi_ranks": {
+   "value": 4,
+   "source": "user",
+   "status": "confirmed"
+  }
+ }
+}
