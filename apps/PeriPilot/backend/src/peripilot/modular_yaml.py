@@ -227,9 +227,11 @@ def _recompute_derived_fields(draft: dict[str, Any]) -> None:
             blk = next((x for x in b["blocks"]["items"] if x.get("damage_model") == dname), None)
             if blk and blk.get("horizon") and blk.get("material") in mats:
                 mat = mats[blk["material"]]
-                K = float(mat["bulk_modulus"])
+                K = float(mat.get("bulk_modulus") or 0.0)
                 delta = float(blk["horizon"])
                 G0 = float(d["G0"])
+                if K <= 0 or delta <= 0 or G0 < 0:
+                    continue        # non-physical input: leave s0 alone and let M-MAT-01 / M-NL-01 report it
                 d["critical_stretch"] = math.sqrt(5.0 * G0 / (9.0 * K * delta))
                 d["formula"] = "s0 = sqrt(5*G0 / (9*K*delta))"
 
@@ -1204,9 +1206,14 @@ def check_draft(draft: dict[str, Any]) -> dict[str, Any]:
         if K is None or G is None or float(K) <= 0 or float(G) <= 0:
             mat_issues.append(f"{name}: bulk/shear modulus must be > 0")
         else:
-            _, nu = e_nu_from_kg(float(K), float(G))
+            E_kg, nu = e_nu_from_kg(float(K), float(G))
             if not (-0.5 < nu < 0.5):
                 mat_issues.append(f"{name}: derived Poisson ratio nu={nu:.3f} out of (-0.5, 0.5)")
+            # The deck is written from K and G; a stated E / nu that disagrees with them would be shown to the
+            # user but never solved (a patch that sets E or nu alone does not recompute K and G).
+            for label, stated, used in (("E", m.get("E"), E_kg), ("nu", m.get("nu"), nu)):
+                if stated is not None and not math.isclose(float(stated), used, rel_tol=1e-6, abs_tol=1e-9):
+                    mat_issues.append(f"{name}: stated {label}={float(stated):.6g} disagrees with K/G ({label}={used:.6g})")
     add("M-MAT-01", "PASS" if (mats and not mat_issues) else "FAIL", {"materials": list(mats.keys()), "issues": mat_issues})
 
     # M-NL-01: Horizon ratio m = delta / h (for Text File) or positive horizon (for Exodus)
