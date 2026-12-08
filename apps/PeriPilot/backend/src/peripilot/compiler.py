@@ -146,7 +146,7 @@ def _write(spec: dict, d: Path) -> None:
     if dmg not in profile.DAMAGE:
         raise PeriError("PROFILE_UNSUPPORTED", f"damage {dmg!r}")
     if profile.DAMAGE[dmg]:
-        deck["Damage Models"] = {"Damage": {"Damage Model": profile.DAMAGE[dmg], "Critical Stretch": float(m["s0"]["value"])}}
+        deck["Damage Models"] = {"Damage": {"Damage Model": profile.DAMAGE[dmg], **profile.critical_stretch_params(m["s0"]["value"])}}
         block["Damage Model"] = "Damage"
     deck["Blocks"] = {"Block": block}
     if bcs:
@@ -222,7 +222,7 @@ def readback(d: str | Path) -> dict:
     dmg = None
     if "Damage Model" in blocks[0]:
         dm = deck["Damage Models"][blocks[0]["Damage Model"]]
-        dmg = {"model": dm["Damage Model"], "s0": float(dm["Critical Stretch"])}
+        dmg = {"model": dm["Damage Model"], "s0": profile.read_critical_stretch(dm)}
     solver = deck["Solver"]
     out = deck["Output"]
     return {

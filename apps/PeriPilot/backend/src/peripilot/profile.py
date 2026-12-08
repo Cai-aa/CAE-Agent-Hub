@@ -66,3 +66,20 @@ def moduli(E: float, nu: float) -> tuple[float, float]:
 def s0_from_G0(G0: float, E: float, nu: float, delta: float) -> float:
     K, mu = moduli(E, nu)
     return math.sqrt(G0 / ((3 * mu + (3 / 4) ** 4 * (K - 5 * mu / 3)) * delta))
+
+
+def critical_stretch_params(s0: float) -> dict:
+    """Peridigm parameters for a Critical Stretch damage model with tensile threshold s0, in the style of the
+    configured build (config.damage_param_style)."""
+    from . import config
+    if config.damage_param_style() == "split":
+        return {"Critical Stretch_tension": float(s0), "Critical Stretch_compression": config.split_compression_stretch()}
+    return {"Critical Stretch": float(s0)}
+
+
+def read_critical_stretch(dm: dict) -> float | None:
+    """Tensile critical stretch from a Damage Models entry written in either style."""
+    for key in ("Critical Stretch", "Critical Stretch_tension"):
+        if key in dm:
+            return float(dm[key])
+    return None
