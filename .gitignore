@@ -65,3 +65,6 @@ MCP/**/mcp.log
 # Peridigm reusable verification/export scripts are source, not runtime artifacts.
 !MCP/Peridigm/scripts/
 !MCP/Peridigm/scripts/**
+
+# PeriPilot executor tests classify real Peridigm logs kept as fixtures
+!apps/PeriPilot/backend/tests/data/logs/*.log
