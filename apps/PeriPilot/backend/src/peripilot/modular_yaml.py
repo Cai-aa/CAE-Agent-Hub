@@ -565,7 +565,7 @@ def build_yaml_dict(draft: dict[str, Any], *, for_execution: bool = False) -> di
         for dname, d in dmg["items"].items():
             entry = {"Damage Model": d.get("model") or "Critical Stretch"}
             if d.get("critical_stretch") is not None:
-                entry["Critical Stretch"] = float(d["critical_stretch"])
+                entry.update(profile.critical_stretch_params(d["critical_stretch"]))
             dm_sec[dname] = entry
         p["Damage Models"] = dm_sec
 

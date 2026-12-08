@@ -19,6 +19,19 @@ export PERIDIGM_ROOT=/path/to/Peridigm
 # export PERIDIGM_PVBATCH=/path/to/pvbatch-wrapper.sh
 ```
 
+If your Peridigm build's `CriticalStretchDamageModel` reads `Critical Stretch_tension` and
+`Critical Stretch_compression` instead of the upstream `Critical Stretch` (the solver fails with
+`The parameter "Critical Stretch_tension" does not exist`), switch the deck style:
+
+```bash
+export PERIPILOT_DAMAGE_PARAM_STYLE=split          # default: standard
+# optional, default -1e30 (no compressive bond failure, same rule as upstream):
+# export PERIPILOT_CRITICAL_STRETCH_COMPRESSION=-1e30
+```
+
+The tension threshold is the same `s0` (R-CAL-01), so checks, verification and evidence are unchanged; the deck
+and therefore the snapshot hash differ between the two styles.
+
 Verify environment and tests:
 
 ```bash
