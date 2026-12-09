@@ -41,6 +41,11 @@ from abaqusGui import (
 
 __version__ = "5.0.0"
 
+try:
+    string_types = (basestring,)
+except NameError:
+    string_types = (str,)
+
 HOST = os.environ.get("ABAQUS_MCP_HOST", "127.0.0.1")
 PORT = int(os.environ.get("ABAQUS_MCP_PORT", "48152"))
 DEFAULT_TIMEOUT = float(os.environ.get("ABAQUS_MCP_TIMEOUT", "60"))
@@ -108,6 +113,11 @@ import re
 import sys
 import traceback
 
+try:
+    from StringIO import StringIO
+except ImportError:
+    from io import StringIO
+
 code = base64.b64decode("__ABAQUS_MCP_CODE__").decode("utf-8")
 response_path = base64.b64decode("__ABAQUS_MCP_RESPONSE__").decode("utf-8")
 MAX_OUTPUT = 4000
@@ -131,7 +141,9 @@ def _node_source(node):
 def _extract_lineno(exc):
     if hasattr(exc, "lineno") and getattr(exc, "lineno") is not None:
         return getattr(exc, "lineno")
-    tb = exc.__traceback__
+    tb = getattr(exc, "__traceback__", None)
+    if tb is None:
+        tb = sys.exc_info()[2]
     while tb is not None:
         if tb.tb_frame.f_code.co_filename == "<abaqus-mcp>":
             return tb.tb_lineno
@@ -281,28 +293,34 @@ except Exception:
 namespace = globals().setdefault("_ABAQUS_MCP_GLOBALS", {"__name__": "__abaqus_mcp_exec__", "__doc__": None})
 namespace.update({"mdb": mdb, "session": session})
 
-stdout = io.StringIO()
-stderr = io.StringIO()
+stdout = StringIO()
+stderr = StringIO()
 returned = None
 error_response = None
 
+old_stdout = sys.stdout
+old_stderr = sys.stderr
 try:
-    with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+    sys.stdout = stdout
+    sys.stderr = stderr
+    try:
         try:
-            try:
-                parsed = ast.parse(code, mode="eval")
-            except SyntaxError:
-                parsed = ast.parse(code, mode="exec")
-                compiled = compile(parsed, "<abaqus-mcp>", "exec")
-                exec(compiled, namespace, namespace)
-                returned = namespace.get("result")
-            else:
-                compiled = compile(parsed, "<abaqus-mcp>", "eval")
-                returned = eval(compiled, namespace, namespace)
-        except Exception as exc:
-            error_response = _summarize_error(code, exc, namespace)
+            parsed = ast.parse(code, mode="eval")
+        except SyntaxError:
+            parsed = ast.parse(code, mode="exec")
+            compiled = compile(parsed, "<abaqus-mcp>", "exec")
+            eval(compiled, namespace, namespace)
+            returned = namespace.get("result")
+        else:
+            compiled = compile(parsed, "<abaqus-mcp>", "eval")
+            returned = eval(compiled, namespace, namespace)
+    except Exception as exc:
+        error_response = _summarize_error(code, exc, namespace)
 except Exception as exc:
     error_response = _summarize_error(code, exc, namespace)
+finally:
+    sys.stdout = old_stdout
+    sys.stderr = old_stderr
 
 captured_stdout = stdout.getvalue()
 captured_stderr = stderr.getvalue()
@@ -324,7 +342,7 @@ else:
     }
 
 with open(response_path, "w") as handle:
-    json.dump(payload, handle, ensure_ascii=False)
+    json.dump(payload, handle, ensure_ascii=True)
 '''
     return template.replace("__ABAQUS_MCP_CODE__", encoded_code).replace("__ABAQUS_MCP_RESPONSE__", encoded_path)
 
@@ -332,6 +350,11 @@ with open(response_path, "w") as handle:
 def _run_kernel_code(code, timeout):
     response_path = os.path.join(tempfile.gettempdir(), "abaqus_mcp_%s.json" % uuid.uuid4().hex)
     command = _kernel_wrapper(code, response_path)
+    try:
+        if isinstance(command, unicode):
+            command = command.encode("utf-8")
+    except NameError:
+        pass
     _log("sendCommand start response_path=%s" % response_path)
     sendCommand(command, False, False)
 
@@ -420,10 +443,15 @@ def _handle_on_gui_thread(item):
     if method == "ping":
         code = (
             "import os, sys, platform\n"
+            "try:\n"
+            "    import multiprocessing\n"
+            "    cpu_count = multiprocessing.cpu_count()\n"
+            "except Exception:\n"
+            "    cpu_count = None\n"
             "from abaqus import mdb, session\n"
             "result = {'python': sys.version, 'executable': sys.executable, "
             "'platform': platform.platform(), 'pid': os.getpid(), "
-            "'cpu_count': os.cpu_count(), 'cwd': os.getcwd(), "
+            "'cpu_count': cpu_count, 'cwd': os.getcwd(), "
             "'abaqus_version': getattr(session, 'version', None), "
             "'models': list(mdb.models.keys()), "
             "'viewports': list(session.viewports.keys())}"
@@ -446,7 +474,7 @@ def _handle_on_gui_thread(item):
 
     if method == "execute":
         code = params.get("code")
-        if not isinstance(code, str) or not code.strip():
+        if not isinstance(code, string_types) or not code.strip():
             raise ValueError("params.code must be a non-empty string")
         return _run_kernel_code(code, timeout)
 

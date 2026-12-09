@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "MCP server for controlling COMSOL Multiphysics through a Java API bridge"
 requires-python = ">=3.10"
 dependencies = [
-    "mcp>=1.0",
+    "mcp>=1.0,<2",
     "mph>=1.3",
     "python-dotenv>=1.0,<2",
 ]
