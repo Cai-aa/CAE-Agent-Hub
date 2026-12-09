@@ -167,6 +167,16 @@ WORKBENCH_MCP_QUEUE_ROOT=<path to this folder>\workbench_queue
 WORKBENCH_MCP_PORT=9885
 ```
 
+If Workbench inherits another client's paths, create `workbench_mcp_paths.env`
+beside the installed ACT `main.py`. Set absolute `WORKBENCH_MCP_ROOT` and
+`WORKBENCH_MCP_QUEUE_ROOT` paths in `KEY=value` format. These two settings override
+the inherited environment. The queue path must match `workbench_queue_install_info_tool`;
+otherwise the timer can run while watching a different queue. Reload the extension
+or restart Ansys after changing this file. Scripts beside the installed `main.py`
+are used when the configured repository's `workbench_plugin` directory is unavailable.
+File queue processing runs only in the Mechanical context, so Workbench cannot
+consume model requests before Mechanical handles them.
+
 Open Mechanical and use the `Workbench MCP` toolbar:
 
 - `Process MCP Queue` processes pending file queue requests once.

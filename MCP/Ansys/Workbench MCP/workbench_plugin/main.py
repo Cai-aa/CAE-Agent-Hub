@@ -22,8 +22,37 @@ except Exception:
 
 
 _PLUGIN_DIR = os.path.abspath(os.path.dirname(__file__))
+
+
+def _load_installed_paths():
+    """Keep the ACT bridge and MCP clients on the same explicitly configured queue.
+
+    An ACT-local file takes precedence over environment inherited from a launcher.
+    Only path settings are accepted; this is not an executable Python config.
+    """
+    path = os.path.join(_PLUGIN_DIR, "workbench_mcp_paths.env")
+    if not os.path.isfile(path):
+        return
+    with open(path, "r") as stream:
+        for line in stream:
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            key, separator, value = line.partition("=")
+            key = key.strip()
+            value = value.strip().strip('"').strip("'")
+            if separator and value and key in ("WORKBENCH_MCP_ROOT", "WORKBENCH_MCP_QUEUE_ROOT"):
+                if not os.path.isabs(value):
+                    value = os.path.abspath(os.path.join(_PLUGIN_DIR, value))
+                os.environ[key] = value
+
+
+_load_installed_paths()
 _PROJECT_ROOT = os.environ.get("WORKBENCH_MCP_ROOT") or os.path.abspath(os.path.join(_PLUGIN_DIR, ".."))
 _PLUGIN_ROOT = os.path.join(_PROJECT_ROOT, "workbench_plugin")
+if not os.path.isfile(os.path.join(_PLUGIN_ROOT, "mechanical_queue_processor.py")):
+    # Installed ACT layouts keep the scripts beside main.py.
+    _PLUGIN_ROOT = _PLUGIN_DIR
 _QUEUE_ROOT = os.environ.get("WORKBENCH_MCP_QUEUE_ROOT") or os.path.join(_PROJECT_ROOT, "workbench_queue")
 
 _QUEUE_PROCESSOR_PATH = os.path.join(_PLUGIN_ROOT, "mechanical_queue_processor.py")
@@ -62,7 +91,16 @@ def _log(message):
         print("[WorkbenchMCP] " + str(message))
 
 
+def _is_mechanical_context():
+    try:
+        return str(ExtAPI.Context).lower() == "mechanical"
+    except Exception:
+        return False
+
+
 def process_mcp_queue(analysis=None):
+    if not _is_mechanical_context():
+        raise RuntimeError("File queue requests must be processed inside Mechanical, not Workbench.")
     _debug_log("process_mcp_queue callback entered")
     _log("Processing MCP queue with: " + _QUEUE_PROCESSOR_PATH)
     namespace = {}
@@ -101,6 +139,9 @@ def _auto_queue_tick(sender=None, args=None):
 
 
 def start_auto_queue_timer(analysis=None):
+    if not _is_mechanical_context():
+        _debug_log("auto queue timer skipped outside Mechanical")
+        return
     if getattr(_builtins, "_WORKBENCH_MCP_AUTO_QUEUE_TIMER_RUNNING", False):
         _debug_log("auto queue timer already running")
         return

@@ -26,6 +26,7 @@ models/**/*.inp
 models/text-to-cae-milling-3d/result_mesh.json
 models/text-to-cae-cutting/
 **/__pycache__/
+.pytest_cache/
 *.pyc
 *.log
 .venv-pyaedt/
