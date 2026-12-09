@@ -175,8 +175,7 @@ class TestLaunchMechanicalIntegration:
         from ansys.mechanical.mcp.server import PyMechanicalAppContext
 
         context = MagicMock()
-        context.enable_components = AsyncMock(return_value=None)
-        context.disable_components = AsyncMock(return_value=None)
+        context.send_notification = AsyncMock(return_value=None)
         context.request_context = MagicMock()
         context.request_context.lifespan_context = PyMechanicalAppContext(mechanical=None)
 
@@ -309,3 +308,218 @@ class TestPythonPersistentSessionIntegration:
         data = json.loads(result)
         assert data["success"] is True
         assert data["stdout"].strip() == "hello"
+
+
+@pytest.mark.integration
+@pytest.mark.slow
+class TestObjectDiscoveryIntegration:
+    """Object discovery, property change previews, and script checks on a live session."""
+
+    @pytest.fixture
+    def context(self, real_mechanical):
+        real_mechanical.clear()
+        real_mechanical.run_python_script(
+            "analysis = Model.AddStaticStructuralAnalysis()\nanalysis.AddForce()\nNone"
+        )
+        ctx = MagicMock()
+        ctx.request_context.lifespan_context = PyMechanicalAppContext(mechanical=real_mechanical)
+        return ctx
+
+    @staticmethod
+    def _id(ctx, category):
+        import json
+
+        from ansys.mechanical.mcp.tools import find_objects
+
+        return json.loads(find_objects(ctx, category=category))["objects"][0]["object_id"]
+
+    def test_find_and_describe(self, context):
+        import json
+
+        from ansys.mechanical.mcp.tools import describe_api, find_objects
+
+        found = json.loads(find_objects(context, category="force"))
+        assert found["match_count"] == 1
+        assert found["python_engine"]
+        settings = json.loads(
+            describe_api(context, object_id=self._id(context, "ANSYSAnalysisSettings"))
+        )
+        properties = {p["name"]: p for p in settings["properties"]}
+        assert "Direct" in properties["SolverType"]["enum_values"]
+        assert properties["NumberOfSteps"]["editable"] is True
+        search = json.loads(describe_api(context, query="large deflection"))
+        assert search["matches"][0]["name"] == "ANSYSAnalysisSettings.LargeDeflection"
+
+    def test_installed_api_documentation(self, real_mechanical, context):
+        import json
+
+        from ansys.mechanical.mcp.tools import describe_api
+
+        result = json.loads(describe_api(context, query="Analysis.Solve"))
+        assert result["success"] is True
+        match = next(item for item in result["matches"] if item["name"] == "Analysis.Solve")
+        documentation = match["documentation"]
+        assert documentation["source_kind"] == "installed_xml"
+        exists = (
+            real_mechanical.run_python_script(
+                "System.IO.File.Exists(System.IO.Path.ChangeExtension("
+                "clr.GetClrType(Ansys.ACT.Automation.Mechanical.Analysis).Assembly.Location, '.xml'))"
+            )
+            == "True"
+        )
+        if exists:
+            assert documentation["status"] == "available"
+            assert documentation["source"].endswith(".xml")
+            assert documentation["entries"]
+            assert all(entry["member_id"].startswith("M:") for entry in documentation["entries"])
+            assert any(entry.get("parameters") for entry in documentation["entries"])
+        else:
+            assert documentation["status"] == "missing"
+        assert "Solve(" in match["signature"]
+
+    def test_xml_reader_cache_and_failure_paths(self, real_mechanical, context):
+        import json
+
+        from ansys.mechanical.mcp import introspection
+
+        script = (
+            introspection._HELPERS
+            + introspection._API_DOCUMENTATION
+            + r"""
+import os
+import uuid
+class _DocAssembly:
+    pass
+assembly = _DocAssembly()
+assembly.Location = os.path.join(ExtAPI.DataModel.Project.ProjectDirectory,
+                                 'mcp_doc_' + uuid.uuid4().hex + '.dll')
+path = System.IO.Path.ChangeExtension(assembly.Location, '.xml')
+member_id = 'T:Ansys.Table'
+fixture = ('<doc><members><member name="T:Ansys.Table"><summary>Use '
+           '<see cref="T:Ansys.Table"/> with <paramref name="source"/>.'
+           '</summary></member></members></doc>')
+payload = {}
+try:
+    System.IO.File.WriteAllText(path, fixture)
+    first = _mcp_xml_index(assembly)
+    payload['status'] = first['status']
+    payload['cached'] = _mcp_xml_index(assembly) is first
+    payload['text'] = _mcp_doc_text(first['members'][member_id], 'summary', 2000)[0]
+    System.IO.File.WriteAllText(path, fixture.replace('Use ', 'Read '))
+    System.IO.File.SetLastWriteTimeUtc(path, System.DateTime.UtcNow.AddSeconds(2))
+    changed = _mcp_xml_index(assembly)
+    payload['updated'] = _mcp_doc_text(changed['members'][member_id], 'summary', 2000)[0]
+    System.IO.File.WriteAllText(path, '<doc>')
+    System.IO.File.SetLastWriteTimeUtc(path, System.DateTime.UtcNow.AddSeconds(4))
+    payload['malformed'] = _mcp_xml_index(assembly)['status']
+    System.IO.File.WriteAllText(path,
+        '<!DOCTYPE doc [<!ENTITY external SYSTEM "file:///nonexistent">]>'
+        '<doc><members><member name="T:Ansys.Table"><summary>&external;'
+        '</summary></member></members></doc>')
+    System.IO.File.SetLastWriteTimeUtc(path, System.DateTime.UtcNow.AddSeconds(6))
+    payload['dtd'] = _mcp_xml_index(assembly)['status']
+finally:
+    if System.IO.File.Exists(path):
+        System.IO.File.Delete(path)
+payload['missing'] = _mcp_xml_index(assembly)['status']
+json.dumps(payload, ensure_ascii=False)
+"""
+        )
+        result = json.loads(real_mechanical.run_python_script(script))
+        assert result == {
+            "status": "available",
+            "cached": True,
+            "text": "Use Ansys.Table with source.",
+            "updated": "Read Ansys.Table with source.",
+            "malformed": "unavailable",
+            "dtd": "unavailable",
+            "missing": "missing",
+        }
+
+    def test_large_model_summary_and_paging(self, real_mechanical, context):
+        import json
+
+        from ansys.mechanical.mcp.tools import find_objects, get_model_info
+
+        for start in range(0, 1005, 50):
+            real_mechanical.run_python_script(
+                "with Tree.Suspend():\n"
+                "    with Transaction():\n"
+                "        for index in range(%d, %d):\n"
+                "            selection = Model.AddNamedSelection()\n"
+                "            selection.Name = 'Paging %%04d' %% index\n"
+                "None" % (start, min(start + 50, 1005))
+            )
+        summary = json.loads(get_model_info(context))
+        assert len(summary["named_selections"]) == 50
+        assert summary["collection_info"]["named_selections"] == {
+            "total_count": 1005,
+            "returned_count": 50,
+            "truncated": True,
+            "find_objects": {"category": "NamedSelection"},
+        }
+        assert len(json.loads(get_model_info(context, max_items=None))["named_selections"]) == 1005
+        assert json.loads(get_model_info(context, max_items=0))["named_selections"] == []
+        offset, object_ids, fingerprints = 0, [], set()
+        while True:
+            page = json.loads(
+                find_objects(context, category="NamedSelection", limit=500, offset=offset)
+            )
+            object_ids.extend(item["object_id"] for item in page["objects"])
+            fingerprints.add(page["result_fingerprint"])
+            if page["next_offset"] is None:
+                break
+            assert page["next_offset"] > offset
+            offset = page["next_offset"]
+        assert len(object_ids) == len(set(object_ids)) == 1005
+        assert len(fingerprints) == 1
+        real_mechanical.run_python_script(
+            "DataModel.GetObjectById(%d).Name = u'Renamed \\u00dc'\nNone" % object_ids[-1]
+        )
+        changed = json.loads(find_objects(context, category="NamedSelection", limit=1))
+        assert changed["match_count"] == 1005
+        assert changed["result_fingerprint"] not in fingerprints
+
+    def test_preview_apply_and_stale_preview(self, real_mechanical, context):
+        import json
+
+        from ansys.mechanical.mcp.tools import apply_property_change, preview_property_change
+
+        mesh_id = self._id(context, "Mesh")
+        bad = json.loads(preview_property_change(context, mesh_id, "ElementSize", "2 [N]"))
+        assert bad["validation"]["valid"] is False
+
+        preview = json.loads(preview_property_change(context, mesh_id, "ElementSize", "2 [mm]"))
+        assert real_mechanical.run_python_script("str(Model.Mesh.ElementSize)") == "0 [m]"
+        applied = json.loads(
+            apply_property_change(
+                context, mesh_id, "ElementSize", "2 [mm]", preview["preview_token"]
+            )
+        )
+        assert applied["readback_matches"] is True
+
+        force_id = self._id(context, "Force")
+        name = "Lastfall \u00dc"
+        stale = json.loads(preview_property_change(context, force_id, "Name", name))
+        real_mechanical.run_python_script("Model.Analyses[0].Children[1].Name = 'Changed'")
+        rejected = json.loads(
+            apply_property_change(context, force_id, "Name", name, stale["preview_token"])
+        )
+        assert rejected["error_code"] == "stale_preview"
+        assert real_mechanical.run_python_script("Model.Analyses[0].Children[1].Name") == "Changed"
+
+    def test_check_script_does_not_run_the_script(self, real_mechanical, context):
+        import json
+
+        from ansys.mechanical.mcp.tools import check_script
+
+        result = json.loads(
+            check_script(context, script="Model.AddModalAnalysis()\nModel.Mesh.GetMeshStatistics()")
+        )
+        assert result["valid"] is False
+        assert result["api_check"]["problems"][0]["chain"] == "Model.Mesh.GetMeshStatistics"
+        assert real_mechanical.run_python_script("str(Model.Analyses.Count)") == "1"
+
+        fstring = json.loads(check_script(context, script="x = f'{1}'"))
+        if "IronPython" in fstring["python_engine"]:
+            assert fstring["engine_syntax"]["valid"] is False

@@ -33,19 +33,32 @@ above) so we keep the MCP surface lean per leaf.
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import sys
 from typing import Any, Awaitable, Callable, Iterable, Optional
 
 from ansys.common.mcp.server import PyAnsysBaseMCP
 
 from ansys.fluent.mcp.common.backend import Backend
+from ansys.fluent.mcp.common.connection_guard import (
+    require_connected_result,
+    with_connection_recovery,
+)
 from ansys.fluent.mcp.common.errors import (
     BackendUnavailableError,
     InvalidArgumentsError,
     NotConnectedError,
+    not_connected_payload,
     typed_guard,
 )
 from ansys.fluent.mcp.common.file_handlers import normalize_path_for_fluent
+from ansys.fluent.mcp.common.host import (
+    HostContract,
+    annotations_for,
+    host_contract_enabled,
+    set_resolved_annotations,
+)
 from ansys.fluent.mcp.common.models import ConnectResult, SessionStatus
 
 logger = logging.getLogger("ansys.fluent.mcp.base")
@@ -116,6 +129,56 @@ ALL_TOOLS = (
     "simulation_report",
 )
 
+#: Leaf names that correspond to a single product.
+_PRODUCT_LEAVES = frozenset({"solve", "geometry", "mesh", "post"})
+
+
+def _solver_files(backend: Any) -> Any:
+    """Return the backend that creates and reads solver-side files, or ``None``."""
+    files = getattr(backend, "pyfluent_backend", backend)
+    if callable(getattr(files, "solver_scratch_path", None)) and callable(
+        getattr(files, "read_solver_file", None)
+    ):
+        return files
+    return None
+
+
+async def _default_report_path(backend: Any, suffix: str) -> str:
+    """Default report output file, created where the solver runs."""
+    files = _solver_files(backend)
+    if files is not None:
+        return await files.solver_scratch_path(suffix)
+    import tempfile as _tf
+
+    handle = _tf.NamedTemporaryFile(suffix=suffix, delete=False)
+    handle.close()
+    return handle.name
+
+
+def _host_parent(path: str) -> str:
+    """Parent directory of ``path`` in the syntax of the host that owns it."""
+    from pathlib import PurePosixPath, PureWindowsPath
+
+    windows = "\\" in path or (len(path) > 1 and path[1] == ":")
+    return str((PureWindowsPath if windows else PurePosixPath)(path).parent)
+
+
+def _preload_native_extensions() -> None:
+    """Import PyFluent and its native modules before the stdio transport reads stdin.
+
+    On Windows the stdio transport keeps a thread blocked in the C runtime's
+    ``read()`` on stdin between requests. Loading NumPy's OpenBLAS DLL (which
+    PyFluent imports) needs a C runtime lock that read holds, so a first import
+    while serving (for example when a session connects) would hang until the
+    client sends its next message.
+    """
+    if sys.platform != "win32":
+        return
+    try:
+        import ansys.fluent.core  # noqa: F401
+    except ImportError:
+        pass
+
 
 class FluidsLeafMCP(PyAnsysBaseMCP):
     """Base server class for a single Fluids MCP leaf."""
@@ -146,6 +209,7 @@ class FluidsLeafMCP(PyAnsysBaseMCP):
                 "Install `ansys-common-mcp` (or equivalent runtime dependency) to launch this server."  # noqa: E501
             )
         if transport == "stdio":
+            _preload_native_extensions()
             parent_run(transport="stdio")
             return
         parent_run(transport="http", host=host or "127.0.0.1", port=port or 8000)
@@ -158,6 +222,11 @@ class FluidsLeafMCP(PyAnsysBaseMCP):
     #: Each leaf sets this to match its managed component:
     #: ``"prepare"`` (geometry), ``"mesh"`` (Prime), ``"fluent"`` (Fluent).
     component_label: str = ""
+
+    #: Apply the host contract (trace ids, timeout-safe long operations,
+    #: error guidance) to every registered tool. Subclasses that apply their
+    #: own equivalent contract set this to ``False``.
+    host_contract: bool = True
 
     def __init__(
         self,
@@ -196,6 +265,7 @@ class FluidsLeafMCP(PyAnsysBaseMCP):
         super().__init__(name=name or f"ansys-fluent-mcp-{self.leaf_name}", **fastmcp_kwargs)
         self._backends = backends
         self._active_kind: Optional[str] = None
+        self._lifecycle_lock = asyncio.Lock()
         self._exposed = set(expose_tools)
         if self.default_backend_kind and self.default_backend_kind in backends:
             self._active_kind = self.default_backend_kind
@@ -205,9 +275,79 @@ class FluidsLeafMCP(PyAnsysBaseMCP):
         # :func:`register_run_code_observer_factory`.
         self._run_code_observers: list[Callable[..., Awaitable[None] | None]] = []
 
+        # Host contract: trace ids, timeout-safe long operations and error
+        # guidance on every tool (see ``ansys.fluent.mcp.common.host``).
+        self._host_contract: HostContract | None = (
+            HostContract(self.tool_annotations_for)
+            if self.host_contract and host_contract_enabled()
+            else None
+        )
+
         self._register_tools()
         self._register_resources()
         self._attach_default_observers()
+
+    def tool_annotations_for(self, tool_name: str | None) -> dict[str, bool] | None:
+        """Return the MCP behavior hints for one of this server's tools.
+
+        Subclasses that register extra tools override this to add their own
+        classifications and fall back to ``super()``.
+
+        Parameters
+        ----------
+        tool_name : str | None
+            Registered tool name.
+
+        Returns
+        -------
+        dict[str, bool] | None
+            ``readOnlyHint`` / ``destructiveHint`` / ``idempotentHint``, or
+            ``None`` when the tool is unclassified.
+        """
+        return annotations_for(tool_name)
+
+    def tool(self, name_or_fn: Any = None, *args: Any, **kwargs: Any) -> Any:  # type: ignore[override]
+        """Register a tool with behavior hints and the host contract applied.
+
+        Accepts every ``FastMCP.tool`` call form (direct function, positional
+        or keyword name, bare decorator). Explicit ``annotations=`` win.
+
+        Parameters
+        ----------
+        name_or_fn : Any
+            Tool name or function, as accepted by ``FastMCP.tool``.
+        args : Any
+            Positional arguments forwarded to ``FastMCP.tool``.
+        kwargs : Any
+            Keyword arguments forwarded to ``FastMCP.tool``.
+
+        Returns
+        -------
+        Any
+            Whatever ``FastMCP.tool`` returns (a decorator or a tool).
+        """
+        parent_tool = super().tool
+        explicit = kwargs.get("name") or (name_or_fn if isinstance(name_or_fn, str) else None)
+
+        def _prepare(fn: Callable[..., Any]) -> Callable[..., Any]:
+            tool_name = str(explicit or getattr(fn, "__name__", ""))
+            if kwargs.get("annotations") is None:
+                kwargs["annotations"] = self.tool_annotations_for(tool_name)
+            fn = with_connection_recovery(
+                fn, lambda **recovery: self._not_connected(tool_name, **recovery)
+            )
+            contract = getattr(self, "_host_contract", None)
+            return contract.wrap(tool_name, fn) if contract is not None else fn
+
+        if callable(name_or_fn):
+            fn = _prepare(name_or_fn)
+            return parent_tool(fn, *args, **kwargs)
+
+        def _decorate(fn: Callable[..., Any]) -> Any:
+            prepared = _prepare(fn)
+            return parent_tool(name_or_fn, *args, **kwargs)(prepared)
+
+        return _decorate
 
     def _attach_default_observers(self) -> None:
         """Retrieve and attach default ``run_code`` observers from registered factories.
@@ -351,11 +491,10 @@ class FluidsLeafMCP(PyAnsysBaseMCP):
         """Register a list of :class:`DomainTool` instances on this leaf.
 
         Each leaf's ``_register_tools()`` override calls this with the
-        list returned from its ``products/<leaf>/lib/domain_tools.py``
-        module. Domain tools are the canonical per-leaf catalog and
-        register unconditionally. The per-leaf ``lib/domain_tools.py``
-        is the curated catalog. A leaf that wants to ship a smaller
-        surface returns a smaller list from ``get_<leaf>_domain_tools()``.
+        list returned from its ``get_<leaf>_domain_tools()`` catalog.
+        Domain tools register unconditionally; a leaf that wants to ship
+        a smaller surface returns a smaller list. Names must be unique
+        across every call on the same leaf.
 
         Domain tools are intentionally outside the ``ALL_TOOLS`` /
         ``expose_tools`` filter machinery, which curates the general
@@ -374,7 +513,8 @@ class FluidsLeafMCP(PyAnsysBaseMCP):
         """
         from ansys.fluent.mcp.common.domain_tools import DomainTool  # noqa: PLC0415
 
-        seen: set[str] = set()
+        # Track names across calls so a subclass adding tools cannot shadow a built-in one.
+        seen: set[str] = self.__dict__.setdefault("_domain_tool_names", set())
         for tool in domain_tools:
             if not isinstance(tool, DomainTool):
                 raise TypeError(
@@ -401,6 +541,157 @@ class FluidsLeafMCP(PyAnsysBaseMCP):
             'Any' produced by the operation.
         """
         return self.backend
+
+    async def _ensure_live_session(self, backend: "Any") -> bool:
+        """Return True when ``backend`` is connected, attaching once if allowed.
+
+        A tool that needs a live session should not fail just because the
+        caller never issued ``connect`` while the product is already running.
+        Inspection tools call this implicitly, so the attach must have NO
+        side effects: it may only attach to a component that is already up,
+        and must never launch an application or activate a component.
+
+        A method name alone cannot promise that: existing
+        ``attach_if_running()`` implementations activate components or
+        launch processes. The backend must therefore opt in explicitly by
+        setting ``attach_if_running_is_passive = True``. Without that
+        declaration no attach is attempted and the tool reports
+        ``not_connected``, leaving the mutating step to an explicit
+        ``connect`` / ``manage_*`` call.
+
+        Parameters
+        ----------
+        backend : Any
+            Backend resolved for the tool.
+
+        Returns
+        -------
+        bool
+            Whether the backend is connected after the optional attach.
+        """
+
+        def _connected() -> bool:
+            try:
+                return bool(backend.is_connected())
+            except Exception:  # noqa: BLE001 - any probe failure means "not connected"
+                return False
+
+        if _connected():
+            return True
+        attach = getattr(backend, "attach_if_running", None)
+        # ``is True`` (not truthiness) so a mock or an unrelated attribute
+        # can never enable an implicit, possibly mutating, attach.
+        passive = getattr(backend, "attach_if_running_is_passive", False) is True
+        if callable(attach) and passive:
+            try:
+                await attach()
+            except Exception:  # noqa: BLE001 - attach is best-effort
+                logger.debug("attach_if_running failed", exc_info=True)
+        return _connected()
+
+    # ---- not-connected recovery guidance ------------------------------
+
+    def _owning_product(self, tool_name: str) -> Optional[str]:
+        """Return the product that owns ``tool_name`` on this server.
+
+        A product leaf owns all of its tools. A multi-product server
+        (for example a unified server routing tools to per-product
+        backends) must override this so recovery guidance names the
+        tool's real product rather than a default.
+
+        Parameters
+        ----------
+        tool_name : str
+            Registered tool name.
+
+        Returns
+        -------
+        Optional[str]
+            ``solve`` / ``geometry`` / ``mesh`` / ``post``, or ``None`` when
+            this server cannot tell.
+        """
+        del tool_name
+        return self.leaf_name if self.leaf_name in _PRODUCT_LEAVES else None
+
+    def _connect_recovery(self, product: Optional[str]) -> dict[str, Any]:
+        """Return the reconnect instruction valid for THIS server's ``connect``.
+
+        The base ``connect`` tool accepts ``backend_kind`` and
+        ``connect_kwargs``; it has no ``product`` argument. Servers that
+        register a different ``connect`` signature must override this.
+
+        Parameters
+        ----------
+        product : Optional[str]
+            Product that owns the failing tool (unused by the base leaf,
+            whose ``connect`` is already product-scoped).
+
+        Returns
+        -------
+        dict[str, Any]
+            ``next_tool`` plus either ``next_tool_args`` or
+            ``next_tool_choices``.
+        """
+        del product
+        if "connect" not in self._exposed:
+            return {"next_tool": None, "next_tool_args": None}
+        kind = self._active_kind or self.default_backend_kind
+        if kind is None and len(self._backends) == 1:
+            kind = next(iter(self._backends))
+        if kind is not None and kind in self._backends:
+            return {"next_tool": "connect", "next_tool_args": {"backend_kind": kind}}
+        return {
+            "next_tool": "connect",
+            "next_tool_args": None,
+            "next_tool_choices": [{"backend_kind": k} for k in self._backends],
+        }
+
+    def _activate_recovery(self, product: Optional[str]) -> dict[str, Any]:
+        """Return the component-activation instruction valid for THIS server.
+
+        Mirrors :meth:`_tool_manage_component`, which registers
+        ``manage_<label>`` with a single ``action`` argument.
+
+        Parameters
+        ----------
+        product : Optional[str]
+            Product that owns the failing tool (unused by the base leaf).
+
+        Returns
+        -------
+        dict[str, Any]
+            ``activate_tool`` / ``activate_args``, or an empty dict when the
+            server exposes no lifecycle tool.
+        """
+        del product
+        if "manage_component" not in self._exposed:
+            return {}
+        label = self.component_label or self.leaf_name
+        return {"activate_tool": f"manage_{label}", "activate_args": {"action": "activate"}}
+
+    def _not_connected(self, tool_name: str, *, reason: Optional[str] = None) -> dict[str, Any]:
+        """Build the ``not_connected`` result with recovery valid on this server.
+
+        Parameters
+        ----------
+        tool_name : str
+            Tool that needed a live session.
+        reason : Optional[str]
+            Optional underlying cause.
+
+        Returns
+        -------
+        dict[str, Any]
+            Canonical ``not_connected`` payload.
+        """
+        product = self._owning_product(tool_name)
+        return not_connected_payload(
+            tool=tool_name,
+            product=product,
+            reason=reason,
+            **self._connect_recovery(product),
+            **self._activate_recovery(product),
+        )
 
     def _register_one_domain_tool(self, tool: "Any") -> None:
         """Bind one :class:`DomainTool` to ``self.tool``.
@@ -435,8 +726,6 @@ class FluidsLeafMCP(PyAnsysBaseMCP):
         """
         from inspect import Parameter, Signature, signature  # noqa: PLC0415
         from typing import get_type_hints  # noqa: PLC0415
-
-        from ansys.fluent.mcp.common.errors import NotConnectedError  # noqa: PLC0415
 
         spec = tool.spec
         handler = tool.handler
@@ -491,8 +780,6 @@ class FluidsLeafMCP(PyAnsysBaseMCP):
             return_annotation=return_annotation,
         )
 
-        leaf_name = self.leaf_name
-
         async def _domain_impl(**kwargs: Any) -> dict[str, Any]:
             """Execute a domain tool against the resolved backend.
 
@@ -506,32 +793,24 @@ class FluidsLeafMCP(PyAnsysBaseMCP):
             dict[str, Any]
                 Mapping containing the operation result.
             """
-            backend = self._resolve_domain_backend(tool)
-            if requires_session:
-                try:
-                    connected = bool(backend.is_connected())
-                except NotConnectedError:
-                    connected = False
-                except Exception:
-                    connected = False
-                if not connected:
-                    return {
-                        "error": (
-                            f"tool {spec.name!r} on leaf {leaf_name!r} "
-                            f"requires a live session; call "
-                            f"connect / start_fluent first."
-                        ),
-                        "ok": False,
-                    }
+            try:
+                backend = self._resolve_domain_backend(tool)
+            except NotConnectedError as exc:
+                # No backend selected for the tool's product yet.
+                return self._not_connected(spec.name, reason=exc.message)
+            if requires_session and not await self._ensure_live_session(backend):
+                return self._not_connected(spec.name)
             return await handler(backend, **kwargs)
+
+        annotations = {p.name: p.annotation for p in public_params}
+        if return_annotation is not Signature.empty:
+            annotations["return"] = return_annotation
 
         _domain_impl.__signature__ = public_sig  # type: ignore[attr-defined]
         _domain_impl.__name__ = spec.name
         _domain_impl.__qualname__ = f"{type(self).__name__}._domain.{spec.name}"
         _domain_impl.__doc__ = spec.description
-        _domain_impl.__annotations__ = {p.name: p.annotation for p in public_params}
-        if return_annotation is not Signature.empty:
-            _domain_impl.__annotations__["return"] = return_annotation
+        set_resolved_annotations(_domain_impl, annotations)
 
         guarded = typed_guard(_domain_impl)
         # ``typed_guard`` uses ``functools.wraps`` which copies
@@ -539,7 +818,7 @@ class FluidsLeafMCP(PyAnsysBaseMCP):
         # tool exposes the correct schema to FastMCP. Re-apply for
         # safety in case wraps is patched.
         guarded.__signature__ = public_sig  # type: ignore[attr-defined]
-        guarded.__annotations__ = dict(_domain_impl.__annotations__)
+        set_resolved_annotations(guarded, annotations)
         self.tool(name=spec.name, description=spec.description)(guarded)
 
     # ------------------------------------------------------------------
@@ -657,7 +936,7 @@ class FluidsLeafMCP(PyAnsysBaseMCP):
         "component-lifecycle": {
             "description": (
                 "Tools for activating, deactivating, updating, and "
-                "refreshing solver/component instances in Fluids One."
+                "refreshing solver/component instances in managed backend."
             ),
             "skill": (
                 "Use manage_component with action='activate' to start "
@@ -794,11 +1073,18 @@ class FluidsLeafMCP(PyAnsysBaseMCP):
                     raise InvalidArgumentsError(f"backend_kind is required; choose one of {kinds}")
             if kind not in self._backends:
                 raise InvalidArgumentsError(f"Unknown backend_kind '{kind}'; available: {kinds}")
-            backend = self._backends[kind]
-            result = await backend.connect(**(connect_kwargs or {}))
-            if result.status == "ok":
-                self._active_kind = kind
-            return result
+            async with self._lifecycle_lock:
+                if self._active_kind is not None and self._active_kind != kind:
+                    previous = self._backends[self._active_kind]
+                    if previous.is_connected():
+                        raise InvalidArgumentsError(
+                            "Disconnect the active backend before switching backends."
+                        )
+                backend = self._backends[kind]
+                result = await backend.connect(**(connect_kwargs or {}))
+                if result.status == "ok":
+                    self._active_kind = kind
+                return result
 
     def _tool_disconnect(self) -> None:
         """Register the ``disconnect`` MCP tool.
@@ -822,11 +1108,12 @@ class FluidsLeafMCP(PyAnsysBaseMCP):
             dict[str, Any]
                 Mapping containing the operation result.
             """
-            if self._active_kind is None:
-                return {"status": "ok", "message": "No active backend."}
-            backend = self._backends[self._active_kind]
-            await backend.disconnect()
-            self._active_kind = None
+            async with self._lifecycle_lock:
+                if self._active_kind is None:
+                    return {"status": "ok", "message": "No active backend."}
+                backend = self._backends[self._active_kind]
+                await backend.disconnect()
+                self._active_kind = None
             return {"status": "ok"}
 
     # ---- live model context -------------------------------------------
@@ -1272,18 +1559,23 @@ class FluidsLeafMCP(PyAnsysBaseMCP):
             """
             if not code or not code.strip():
                 raise InvalidArgumentsError("code must be a non-empty string")
+            try:
+                backend = self.backend
+            except NotConnectedError as exc:
+                return self._not_connected("run_code", reason=exc.message)
+            if not await self._ensure_live_session(backend):
+                return self._not_connected("run_code")
             result: Any = None
             error: BaseException | None = None
             try:
-                result = await self.backend.run_code(code)
-                return result
+                result = await backend.run_code(code)
             except BaseException as exc:  # observers see the raw error
                 error = exc
             finally:
                 # Belt-and-braces: even backends that don't override
                 # `invalidate_live_caches` get them dropped here so the
                 # next live tool sees post-mutation state.
-                self.backend.invalidate_live_caches()
+                backend.invalidate_live_caches()
                 # Notify observers (learning, telemetry, audit) about
                 # the call. Observer failures must never break the
                 # tool result the caller already received.
@@ -1292,6 +1584,14 @@ class FluidsLeafMCP(PyAnsysBaseMCP):
                     result=result,
                     error=error,
                 )
+            if error is not None:
+                # Re-raise AFTER observers ran. Swallowing it here returned
+                # ``None``: the host saw an empty "success" for a dead
+                # backend. ``typed_guard`` converts it to a typed error.
+                if isinstance(error, NotConnectedError):
+                    return self._not_connected("run_code", reason=error.message)
+                raise error
+            return result
 
     def register_run_code_observer(
         self,
@@ -1404,7 +1704,7 @@ class FluidsLeafMCP(PyAnsysBaseMCP):
         @self.tool(
             name=f"manage_{label}",
             description=(
-                f"Manage the {label} component lifecycle in Fluids One. "
+                f"Manage the {label} component lifecycle in managed backend. "
                 "Actions:\n"
                 f"  • activate — start or resume the {label} component.\n"
                 f"  • deactivate — cleanly stop {label} and free resources.\n"
@@ -1508,21 +1808,31 @@ class FluidsLeafMCP(PyAnsysBaseMCP):
             """
             import tempfile as _tf
 
-            tmp_file = _tf.NamedTemporaryFile(suffix=".txt", delete=False)
-            tmp_file.close()
-            tmp = normalize_path_for_fluent(tmp_file.name)
+            files = _solver_files(self.backend)
+            if files is not None:
+                scratch = await files.solver_scratch_path(".txt")
+            else:
+                tmp_file = _tf.NamedTemporaryFile(suffix=".txt", delete=False)
+                tmp_file.close()
+                scratch = tmp_file.name
+            tmp = normalize_path_for_fluent(scratch)
             snippet = (
                 f"session.settings.results.report.summary(write_to_file=True, file_name={tmp!r})"
             )
-            result = await self.backend.run_code(snippet)
+            result = require_connected_result(await self.backend.run_code(snippet))
             status = getattr(result, "status", "")
             if status != "ok":
+                if files is not None:
+                    await files.read_solver_file(scratch)
                 err = (
                     getattr(result, "stderr", None)
                     or getattr(result, "message", None)
                     or "summary command failed"
                 )
                 return {"error": err}
+            if files is not None:
+                content = (await files.read_solver_file(scratch)).decode("utf-8", errors="replace")
+                return {"summary": content or "(no output)"}
             import pathlib as _pl
 
             fp = _pl.Path(tmp)
@@ -1602,7 +1912,7 @@ class FluidsLeafMCP(PyAnsysBaseMCP):
                 snippet = (
                     "session.settings.results.report.simulation_reports.list_simulation_reports()"
                 )
-                result = await self.backend.run_code(snippet)
+                result = require_connected_result(await self.backend.run_code(snippet))
                 if getattr(result, "status", "") != "ok":
                     return {
                         "error": (
@@ -1622,7 +1932,15 @@ class FluidsLeafMCP(PyAnsysBaseMCP):
                     f"report_name={report_name!r})"
                 )
             elif action == "export_html":
-                out = normalize_path_for_fluent(output_path or _tf.mkdtemp(prefix="fluent_report_"))
+                if output_path is None:
+                    files = _solver_files(self.backend)
+                    scratch = None
+                    if files is not None:
+                        scratch = await files.solver_scratch_path(".html")
+                    output_path = (
+                        _host_parent(scratch) if scratch else _tf.mkdtemp(prefix="fluent_report_")
+                    )
+                out = normalize_path_for_fluent(output_path)
                 snippet = (
                     "session.settings.results.report"
                     ".simulation_reports"
@@ -1632,9 +1950,7 @@ class FluidsLeafMCP(PyAnsysBaseMCP):
                 )
             elif action == "export_pdf":
                 if output_path is None:
-                    out_file = _tf.NamedTemporaryFile(suffix=".pdf", delete=False)
-                    out_file.close()
-                    output_path = out_file.name
+                    output_path = await _default_report_path(self.backend, ".pdf")
                 out = normalize_path_for_fluent(output_path)
                 snippet = (
                     "session.settings.results.report"
@@ -1645,9 +1961,7 @@ class FluidsLeafMCP(PyAnsysBaseMCP):
                 )
             else:  # export_pptx
                 if output_path is None:
-                    out_file = _tf.NamedTemporaryFile(suffix=".pptx", delete=False)
-                    out_file.close()
-                    output_path = out_file.name
+                    output_path = await _default_report_path(self.backend, ".pptx")
                 out = normalize_path_for_fluent(output_path)
                 snippet = (
                     "session.settings.results.report"
@@ -1657,7 +1971,7 @@ class FluidsLeafMCP(PyAnsysBaseMCP):
                     f"file_name={out!r})"
                 )
 
-            result = await self.backend.run_code(snippet)
+            result = require_connected_result(await self.backend.run_code(snippet))
             if getattr(result, "status", "") != "ok":
                 return {
                     "error": (getattr(result, "stderr", None) or f"{action} failed"),

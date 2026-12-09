@@ -22,6 +22,8 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+import pytest
+
 from ansys.fluent.mcp.common.backend import Backend, BackendUnavailableError
 from ansys.fluent.mcp.common.models import ConnectResult
 from ansys.fluent.mcp.common.path_descriptor import (
@@ -452,6 +454,87 @@ def test_describe_path_composes_batch():
     assert cmd["command_arguments"][0]["name"] == "iter_count"
 
 
+def test_describe_path_folds_template_and_arguments_for_snake_case_kinds():
+    """The PyFluent backend's ``probe_path`` reports ``named_object`` / ``command``."""
+    collection, command = "setup.named_expressions", "solution.run_calculation.iterate"
+    backend = _StubBackend(
+        probes={
+            collection: {"exists": True, "is_active": True, "kind": "named_object"},
+            command: {"exists": True, "is_active": True, "kind": "command"},
+        },
+        templates={collection: {"child_class": "ExprChild", "fields": {"definition": {}}}},
+        command_args={
+            command: {
+                "argument_names": ["iter_count"],
+                "arguments": {"iter_count": {"kind": "Integer"}},
+            }
+        },
+    )
+    results = _run(describe_path_impl(backend, paths=[collection, command]))["results"]
+    assert set(results[collection]["child_fields"]) == {"definition"}
+    assert results[command]["command_arguments"][0]["name"] == "iter_count"
+
+
+def _contour_backend() -> _StubBackend:
+    return _StubBackend(
+        probes={"results.graphics.contour": {"exists": True, "kind": "named_object"}},
+        templates={
+            "results.graphics.contour": {
+                "fields": {
+                    "field": {"type_hint": "String", "allowed_values": ["pressure", "velocity"]},
+                    "name": {"type_hint": "String", "is_read_only": True},
+                }
+            }
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        'results.graphics.contour["<name>"].field',
+        "results.graphics.contour['<name>'].field",
+        "results.graphics.contour['*'].field",
+        "results.graphics.contour.<name>.field",
+    ],
+)
+def test_describe_path_describes_placeholder_member_fields_from_the_template(path):
+    backend = _contour_backend()
+    out = _run(describe_path_impl(backend, paths=[path], include_template=False))
+    result = out["results"][path]
+    assert backend.probe_calls == [["results.graphics.contour"]]
+    assert result["exists"] is True
+    assert result["kind"] == "String"
+    assert result["allowed_values"] == ["pressure", "velocity"]
+    assert "member template" in result["notes"][0]
+
+
+def test_describe_path_placeholder_member_and_unknown_field():
+    backend = _contour_backend()
+    member, unknown = "results.graphics.contour['*']", "results.graphics.contour['<name>'].colour"
+    results = _run(describe_path_impl(backend, paths=[member, unknown]))["results"]
+    assert set(results[member]["child_fields"]) == {"field", "name"}
+    assert results[unknown]["exists"] is False
+    assert "fields: field, name" in results[unknown]["notes"][0]
+
+
+def test_describe_path_says_why_an_empty_collection_has_no_field_types():
+    backend = _StubBackend(
+        probes={"setup.named_expressions": {"exists": True, "kind": "named_object"}},
+        templates={"setup.named_expressions": {"fields": {"definition": {"type_hint": "unknown"}}}},
+    )
+    path = "setup.named_expressions['<name>'].definition"
+    result = _run(describe_path_impl(backend, paths=[path]))["results"][path]
+    assert result["exists"] is True and result["kind"] is None
+    assert "no member yet" in result["notes"][-1]
+
+
+def test_describe_path_names_read_only_member_fields():
+    path = "results.graphics.contour"
+    results = _run(describe_path_impl(_contour_backend(), paths=[path]))["results"]
+    assert results[path]["notes"] == ["Read-only member fields: name."]
+
+
 def test_describe_path_rejects_empty_paths():
     backend = _StubBackend()
     out = _run(describe_path_impl(backend, paths=[]))
@@ -549,3 +632,17 @@ def test_describe_path_registered_in_domain_tool_catalogue():
 
     names = {tool.spec.name for tool in get_solve_domain_tools()}
     assert "describe_path" in names
+
+
+def test_kind_predicates_accept_qualified_and_snake_case_spellings():
+    """Kind predicates match qualified and snake-case kind names."""
+    for kind in ("NamedObject", "named_object", "fluent.NamedObject", "ListObject", "list-object"):
+        assert PathDescriptor(path="p", kind=kind).is_named_object, kind
+    assert PathDescriptor(path="p", kind="list_object").is_list_object
+    assert not PathDescriptor(path="p", kind="NamedObject").is_list_object
+    assert PathDescriptor(path="p", kind="action").is_command
+    assert PathDescriptor(path="p", kind="QueryObject").is_query
+    assert PathDescriptor(path="p", kind="Real").is_parameter
+    assert not PathDescriptor(path="p", kind="Real").is_named_object
+    empty = PathDescriptor(path="p")
+    assert not (empty.is_named_object or empty.is_list_object or empty.is_query or empty.is_group)

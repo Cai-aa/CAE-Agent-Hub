@@ -14,7 +14,7 @@ is itself built on top of FastMCP. The server lifecycle has three phases:
 
 **Startup**
 
-- Initializes a persistent Python session for custom code execution.
+- Initializes a persistent Python session unless Python execution is disabled.
 - If ``--connect-on-startup`` is used, connects to an existing MAPDL instance.
 - Otherwise, waits for a dynamic connection through the ``connect_to_mapdl`` or
   ``launch_mapdl_session`` tools.
@@ -23,14 +23,17 @@ is itself built on top of FastMCP. The server lifecycle has three phases:
 
 - Exposes MCP tools for MAPDL interaction.
 - Manages dynamic MAPDL connections through the tools.
-- Executes commands in both the MAPDL session and the persistent Python session.
+- Executes commands in the MAPDL session and, when enabled, the persistent Python session.
 - Provides workflow guidance through the ``get_guidelines_for`` context tool.
-- Dynamically enables and disables tools based on the MAPDL connection state.
+- Dynamically enables and disables tools based on the MAPDL connection state. This visibility is
+  server-wide because every client shares the MAPDL connection in the lifespan context. Only the
+  client that changes the connection receives the tool-list notification; other clients see the
+  change the next time they list tools.
 
 **Shutdown**
 
 - Gracefully disconnects from MAPDL.
-- Cleans up the persistent Python session resources.
+- Cleans up the persistent Python session when one was initialized.
 
 App context
 -----------
@@ -42,6 +45,17 @@ The server uses a strongly typed ``PyMAPDLAppContext`` dataclass that holds:
 - Transport configuration (STDIO or HTTP)
 - Connection settings (IP, port, auto-connect flags)
 - Command history tracking
+
+``python_enabled`` mirrors the server's Python policy. Construct ``PyMAPDLMCP`` with
+``need_python=False``, call ``PyMAPDLMCP.disable_python()``, or pass the CLI
+``--disable-python`` flag to disable Python. ``disable_python()`` is the single place that hides
+the ``python_execution`` tag and stops the base lifespan from starting the Python session, so
+``create_context`` then does not construct a ``PersistentPythonSession``. The Python tools, their
+resource guidance, and the Python sections of ``get_guidelines_for("postprocessing")`` are
+hidden, and direct tool calls check the policy before accessing the session. Connection
+visibility refreshes reapply the ``aali``, ``locked_connection``, and ``python_execution``
+restrictions after every MAPDL connection change, because later visibility rules override
+earlier ones. ``custom_plot`` carries both the ``python_execution`` and ``visualization`` tags.
 
 Tool context and lifecycle
 --------------------------
@@ -69,7 +83,7 @@ Check prerequisites
 
 Before you begin, ensure you have:
 
-- Python 3.10 or higher
+- Python 3.12 or higher
 - Git installed
 - A text editor or IDE (such as Visual Studio Code or PyCharm)
 - A GitHub account

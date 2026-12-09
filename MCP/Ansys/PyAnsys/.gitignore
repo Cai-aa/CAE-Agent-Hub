@@ -1,0 +1,4 @@
+# Preserve vendored upstream documentation and scripts despite hub artifact rules.
+!*/doc/**/*.rst
+!*/scripts/
+!*/scripts/**

@@ -44,17 +44,19 @@ _TOOLSET_CATALOGUE: dict[str, dict[str, Any]] = {
             "Call check_mechanical_installed once at startup to confirm the "
             "Mechanical binary is on disk. Call check_mechanical_status "
             "before every workflow to see whether this MCP already has a "
-            "live Mechanical connection. Use list_mechanical_instances to "
+            "live Mechanical connection, plus ownership, transport, and Python "
+            "session diagnostics even when disconnected. Use list_mechanical_instances to "
             "discover running Mechanical processes, connect_to_mechanical "
             "to attach to one (or the user-supplied host:port), and "
             "launch_mechanical to start a new instance. Use "
-            "disconnect_from_mechanical for a graceful detach and "
-            "clear_mechanical to fully release the process."
+            "disconnect_from_mechanical to end the session: it closes an "
+            "instance launched by this server and leaves an attached "
+            "instance running. clear_mechanical wipes the current model "
+            "(unsaved work is lost) but keeps Mechanical open."
         ),
         "tools": [
             "check_mechanical_installed",
             "check_mechanical_status",
-            "get_session_diagnostics",
             "list_mechanical_instances",
             "launch_mechanical",
             "connect_to_mechanical",
@@ -72,11 +74,14 @@ _TOOLSET_CATALOGUE: dict[str, dict[str, Any]] = {
             "persistent external Python session, and run_python_script to "
             "execute a Mechanical script against ExtAPI. Provide "
             "run_python_script with either an inline ``script`` string or "
-            "a ``file_path`` pointing to a local ``.py`` file."
+            "a ``file_path`` pointing to a local ``.py`` file. Call "
+            "check_script first to compile a new script in the connected "
+            "engine and check its API names without running it."
         ),
         "tools": [
             "run_python_code",
             "run_python_script",
+            "check_script",
         ],
     },
     "project-management": {
@@ -129,10 +134,13 @@ _TOOLSET_CATALOGUE: dict[str, dict[str, Any]] = {
         ),
         "skill": (
             "Use get_model_info to retrieve a structured summary of the "
-            "active model (geometry, mesh, materials, analyses, BCs, "
-            "results). Use screenshot to capture the current 3D view as a "
-            "PNG for the user. Use get_mechanical_logs to read application "
-            "messages or solver output for diagnostics."
+            "active model: geometry and mesh counts, the active mesh metric, "
+            "named selections, materials, unit system, analyses, and "
+            "boundary conditions. Lists are bounded previews; collection_info "
+            "reports totals, truncation and read errors. max_items=0 returns counts; "
+            "max_items=null returns full lists. Use screenshot to capture the "
+            "current 3D view as a PNG for the user. Use get_mechanical_logs "
+            "to read application messages or solver output for diagnostics."
         ),
         "tools": [
             "get_model_info",
@@ -140,15 +148,55 @@ _TOOLSET_CATALOGUE: dict[str, dict[str, Any]] = {
             "get_mechanical_logs",
         ],
     },
+    "object-discovery": {
+        "description": (
+            "Tools for finding Outline objects by stable ID, reading their "
+            "API properties, values, units, and allowed enum values, and "
+            "searching the API of the connected Mechanical release."
+        ),
+        "skill": (
+            "Use find_objects to search the Outline tree by name, category, or "
+            "parent and get stable object IDs. For paging, set offset to next_offset "
+            "and restart if result_fingerprint changes. Use describe_api with an object "
+            "ID to read that object's properties, or with a query such as "
+            "'element size' to search API types, properties, methods, and enum "
+            "members of the connected release, including installed XML help when available."
+        ),
+        "tools": [
+            "find_objects",
+            "describe_api",
+        ],
+    },
+    "property-changes": {
+        "description": (
+            "Tools for changing one object property with an explicit preview "
+            "and a separate apply step."
+        ),
+        "skill": (
+            "Use preview_property_change to validate a new value and show the "
+            "current and proposed values without changing anything. Apply it "
+            "with apply_property_change and the returned single-use token only "
+            "after the user agrees. A changed value since the preview rejects "
+            "the token. A preview is not a sandbox, and there is no automatic "
+            "undo, so call save_project first if a restore point is needed."
+        ),
+        "tools": [
+            "preview_property_change",
+            "apply_property_change",
+        ],
+    },
     "results": {
         "description": ("Tools for extracting and exporting Mechanical solver results."),
         "skill": (
-            "Use export_results after a successful solve_analysis call to "
-            "write result objects to disk. Use create_custom_plot to render "
-            "user-defined post-processing plots (contour, vector, or "
-            "user-supplied expression) on the solved mesh."
+            "Use get_results_summary after a successful solve_analysis call to "
+            "read result minima, maxima, and averages with units directly, "
+            "without exporting files. Use export_results to write result "
+            "objects to disk. Use create_custom_plot to render user-defined "
+            "post-processing plots (contour, vector, or user-supplied "
+            "expression) on the solved mesh."
         ),
         "tools": [
+            "get_results_summary",
             "export_results",
             "create_custom_plot",
         ],
@@ -161,10 +209,9 @@ _TOOLSET_CATALOGUE: dict[str, dict[str, Any]] = {
             "postprocessing, named selections, general rules)."
         ),
         "skill": (
-            "Call get_guidelines_for once per topic before generating "
-            "PyMechanical / ExtAPI code. It returns the authoritative "
-            "scripting patterns and best practices for the requested "
-            "workflow step."
+            "get_guidelines_for returns bundled scripting patterns, execution "
+            "constraints and official reference links for the selected topic. "
+            "describe_api supplies release-specific API information."
         ),
         "tools": [
             "get_guidelines_for",

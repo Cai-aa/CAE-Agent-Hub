@@ -128,7 +128,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
     - name: "Changelog fragment"
-      uses: ansys/actions/doc-changelog@7e7af221736bc4d9fb84a2ab28f99518e9bca84c #v11.0.5
+      uses: ansys/actions/doc-changelog@f5e1481b9c128197a30d1dc1dfc52b8cd6865555 #v11.1.5
       with:
         use-pull-request-title: true
         use-default-towncrier-config: true
