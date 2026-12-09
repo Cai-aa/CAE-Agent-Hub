@@ -1,0 +1,154 @@
+{
+  "parameters": {
+    "case": "90-degree elbow, steady incompressible water teaching benchmark",
+    "authority": "User delegated parameter and model selection; no course specification supplied.",
+    "units": "SI: m, kg, s, Pa",
+    "geometry": {
+      "diameter_m": 0.02,
+      "bend_radius_m": 0.06,
+      "bend_angle_deg": 90,
+      "inlet_length_m": 0.6,
+      "outlet_length_m": 0.4,
+      "fluid_volume_only": true
+    },
+    "physics": {
+      "temperature_K": 293.15,
+      "density_kg_m3": 998.2,
+      "viscosity_Pa_s": 0.001003,
+      "inlet_velocity_m_s": 0.025,
+      "outlet_gauge_pressure_Pa": 0.0,
+      "operating_pressure_Pa": 101325.0,
+      "viscous_model": "laminar",
+      "wall": "stationary no-slip",
+      "energy": false,
+      "gravity": false,
+      "time": "steady"
+    },
+    "meshes": {
+      "coarse": {
+        "side": 8,
+        "radial": 6,
+        "inlet_layers": 120,
+        "bend_layers": 40,
+        "outlet_layers": 80
+      },
+      "fine": {
+        "side": 12,
+        "radial": 9,
+        "inlet_layers": 180,
+        "bend_layers": 60,
+        "outlet_layers": 120
+      },
+      "square_ratio": 0.4,
+      "topology": "five-block conformal O-grid swept hexahedra",
+      "anisotropy_justification": "Long laminar straight sections have weak streamwise gradients. Both cross-stream and streamwise resolution are refined by 1.5. Native quality and volume gates are mandatory."
+    },
+    "acceptance": {
+      "negative_volumes": 0,
+      "mesh_check_errors": 0,
+      "min_orthogonal_quality": 0.15,
+      "max_skewness": 0.85,
+      "mass_imbalance_percent": 0.1,
+      "scaled_residual_target": 1e-07,
+      "dp_monitor_change_percent": 0.2
+    },
+    "comparison_scope": "Two levels quantify sensitivity, not GCI or demonstrated asymptotic mesh independence.",
+    "pressure_drop_definitions": {
+      "full_pipe": "area-average inlet minus outlet static pressure",
+      "elbow": "area-average static pressure at x=0 minus y=0.06, excluding straight-leg friction; not fully recovered irreversible elbow loss",
+      "total_pressure_loss": "mass-weighted inlet minus outlet total pressure"
+    },
+    "current_run": {
+      "solver_results": "Fresh hybrid initialization and iteration via official PyFluent MCP",
+      "geometry_and_mesh_reused_from": "../elbow90_water_20261017",
+      "date": "2026-10-18",
+      "authority": "User explicitly delegated selection of missing course parameters and viscous model."
+    }
+  },
+  "Re": 497.60717846460625,
+  "Dean": 203.1472799307219,
+  "reference_straight_pipe_dp_same_centerline_length_Pa": 2.1950610458930333,
+  "reference_developed_wall_shear_Pa": 0.010029999999999999,
+  "comparison": {
+    "full_pipe_static_drop_Pa": {
+      "coarse": 2.940696019913099,
+      "fine": 2.933809938104004,
+      "absolute_change_percent_of_fine": 0.23471465276804548
+    },
+    "elbow_static_drop_Pa": {
+      "coarse": 0.31190645899440606,
+      "fine": 0.302624813178753,
+      "absolute_change_percent_of_fine": 3.0670471856419157
+    },
+    "total_pressure_loss_Pa": {
+      "coarse": 2.6265609522968263,
+      "fine": 2.622938843667737,
+      "absolute_change_percent_of_fine": 0.1380935219985681
+    },
+    "mdot-inlet": {
+      "coarse": 0.007789566377459979,
+      "fine": 0.007817474704443326,
+      "absolute_change_percent_of_fine": 0.35699926176268887
+    },
+    "mdot-outlet": {
+      "coarse": -0.007789566378347277,
+      "fine": -0.007817474704063219,
+      "absolute_change_percent_of_fine": 0.35699924556758084
+    },
+    "u-outlet": {
+      "coarse": 0.02498762356553783,
+      "fine": 0.02499291929576577,
+      "absolute_change_percent_of_fine": 0.021188922211406953
+    },
+    "umax-outlet": {
+      "coarse": 0.04820734634995461,
+      "fine": 0.04838017374277115,
+      "absolute_change_percent_of_fine": 0.3572277225283014
+    },
+    "tau-bend-mean": {
+      "coarse": 0.02061315025905019,
+      "fine": 0.02043515240272633,
+      "absolute_change_percent_of_fine": 0.8710375768967318
+    },
+    "tau-bend-max": {
+      "coarse": 0.04020208865404129,
+      "fine": 0.03791313245892525,
+      "absolute_change_percent_of_fine": 6.037370290085837
+    }
+  },
+  "checks": {
+    "coarse": {
+      "native_converged": true,
+      "residuals_below_1e-7": true,
+      "mass_conservation_below_0.1_percent": true,
+      "pressure_drop_stable_last20_below_0.2_percent": true,
+      "positive_cell_volume": true,
+      "orthogonal_quality_above_0.15": true,
+      "equiangle_skew_below_0.85": true,
+      "no_sampled_outlet_backflow": true,
+      "positive_static_and_total_pressure_losses": true,
+      "outer_bend_pressure_above_inner": true,
+      "bend_velocity_peak_shifted_toward_outer_wall": true,
+      "inlet_mass_flow_matches_discrete_area": true
+    },
+    "fine": {
+      "native_converged": true,
+      "residuals_below_1e-7": true,
+      "mass_conservation_below_0.1_percent": true,
+      "pressure_drop_stable_last20_below_0.2_percent": true,
+      "positive_cell_volume": true,
+      "orthogonal_quality_above_0.15": true,
+      "equiangle_skew_below_0.85": true,
+      "no_sampled_outlet_backflow": true,
+      "positive_static_and_total_pressure_losses": true,
+      "outer_bend_pressure_above_inner": true,
+      "bend_velocity_peak_shifted_toward_outer_wall": true,
+      "inlet_mass_flow_matches_discrete_area": true
+    }
+  },
+  "scope": "Two-level numerical sensitivity study; not asymptotic grid independence. Local peak shear remains sensitive.",
+  "diagnostic_limitations": [
+    "MCP solver_status returns initialized=false when the native initialization group lacks is_initialized; this is a wrapper fallback, not evidence that a completed solve has been reset. Native convergence transcripts and independently recomputed current integrals are the acceptance evidence.",
+    "MCP mesh_quality may return null quality metrics and list_fields may return an empty list with this PyFluent version; native Settings API quality, volume integrals and exports were used instead."
+  ]
+}

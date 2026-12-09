@@ -1,0 +1,74 @@
+{
+  "coarse": {
+    "pressure_force_fluid_to_wall_N": [
+      0.00064188084,
+      -0.00065405253,
+      8.4073254e-13
+    ],
+    "native_viscous_force_fluid_to_wall_N": [
+      0.0004700458,
+      0.00040077227,
+      -7.1662405e-13
+    ],
+    "native_total_force_fluid_to_wall_N": [
+      0.0011119266,
+      -0.00025328025,
+      1.2410849e-13
+    ],
+    "pressure_force_at_ports_on_fluid_N": [
+      0.0009179221335622293,
+      -0.0,
+      0.0
+    ],
+    "outward_momentum_flux_from_native_mass_averages_N": [
+      -0.0001949013332330014,
+      0.00025516906663221295,
+      -2.3382709586296102e-12
+    ],
+    "partial_momentum_residual_without_port_viscous_traction_N": [
+      8.968667952306028e-07,
+      -1.8888166322129354e-06,
+      2.2141624686296104e-12
+    ],
+    "partial_relative_residual_percent_of_momentum": 0.6512014088905513,
+    "verdict": "Partial balance quantified; strict full momentum closure NOT established",
+    "missing": "Open-port viscous traction and discrete consistency audit",
+    "mechanical_loss_power_W": 2.0496664879143077e-05
+  },
+  "fine": {
+    "pressure_force_fluid_to_wall_N": [
+      0.00064662551,
+      -0.00065834534,
+      8.6009017e-13
+    ],
+    "native_viscous_force_fluid_to_wall_N": [
+      0.00046899484,
+      0.00040210382,
+      -7.2596185e-13
+    ],
+    "native_total_force_fluid_to_wall_N": [
+      0.0011156204,
+      -0.00025624151,
+      1.3412832e-13
+    ],
+    "pressure_force_at_ports_on_fluid_N": [
+      0.0009190536958033462,
+      -0.0,
+      0.0
+    ],
+    "outward_momentum_flux_from_native_mass_averages_N": [
+      -0.0001956058952602164,
+      0.0002571510067415461,
+      -2.616544742474676e-12
+    ],
+    "partial_momentum_residual_without_port_viscous_traction_N": [
+      -9.608089364374116e-07,
+      -9.094967415460638e-07,
+      2.482416422474676e-12
+    ],
+    "partial_relative_residual_percent_of_momentum": 0.4094822221536825,
+    "verdict": "Partial balance quantified; strict full momentum closure NOT established",
+    "missing": "Open-port viscous traction and discrete consistency audit",
+    "mechanical_loss_power_W": 2.054173318140088e-05
+  }
+}
