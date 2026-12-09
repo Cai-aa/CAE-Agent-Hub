@@ -1,0 +1,14 @@
+{
+  "step_unit": "metre",
+  "reimport_target_unit": "M",
+  "volume_m3": 0.0003437680785622454,
+  "analytic_volume_m3": 0.00034376807856224736,
+  "volume_relative_error": -5.662137425588298e-15,
+  "geometry_reused_from": "../elbow90_water_20261017",
+  "checks": {
+    "step_metre_declaration": true,
+    "coarse_mesh_sha256_matches_manifest": true,
+    "fine_mesh_sha256_matches_manifest": true
+  },
+  "all_checks_passed": true
+}

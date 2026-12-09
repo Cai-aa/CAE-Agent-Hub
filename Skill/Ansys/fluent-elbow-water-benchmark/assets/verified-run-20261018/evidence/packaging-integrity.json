@@ -1,0 +1,27 @@
+{
+  "checked_at_Asia_Shanghai": "2026-10-18T15:45:44+08:00",
+  "historical_report_unmodified": true,
+  "files": {
+    "fine/solved.cas.h5": {
+      "current_sha256": "d792336139f541f8b0e33369a54b8fad60f93a498a6d6d31d74aab30799cd2c8",
+      "historical_sha256": "d792336139f541f8b0e33369a54b8fad60f93a498a6d6d31d74aab30799cd2c8",
+      "match": true
+    },
+    "fine/solved.dat.h5": {
+      "current_sha256": "5401ec907f895fe250fe265a3195883da297633b21cf590bf13927b48788c68f",
+      "historical_sha256": "edc12095f8befff45930a7dd9b53dbc441358a319a01a6d371d67bb9039d2168",
+      "match": false
+    },
+    "fine/final.cas.h5": {
+      "current_sha256": "a04026baf1c82287f0d73b87560337216f26248a6b3453e7c690f9487805b2da",
+      "historical_sha256": "a04026baf1c82287f0d73b87560337216f26248a6b3453e7c690f9487805b2da",
+      "match": true
+    },
+    "fine/final.dat.h5": {
+      "current_sha256": "c68b0382e0cadb082ae7bede48c49a0cb0c6c65988d8991ed4980477ce966fbd",
+      "historical_sha256": "c68b0382e0cadb082ae7bede48c49a0cb0c6c65988d8991ed4980477ce966fbd",
+      "match": true
+    }
+  },
+  "meaning": "Historical report remains a timestamped record. fine/solved.dat.h5 has changed since its audit; do not claim its current saved-solution identity. The final case/data pair still matches the audited hashes. No simulation files were modified during skill packaging."
+}

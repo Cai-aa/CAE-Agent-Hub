@@ -1,0 +1,18 @@
+{
+  "full_default_meshes_reproduced": true,
+  "all_mesh_jacobians_positive": true,
+  "twelve_recipe_phases_parse": true,
+  "positive_export_replay": true,
+  "mass_violation_rejected": true,
+  "existing_mesh_overwrite_rejected": true,
+  "optional_docx_missing_dependency_fails_before_output": true,
+  "current_changed_saved_data_detected": true,
+  "unprovided_case_data_not_claimed_verified": true,
+  "historical_report_word_markdown_byte_identity": true,
+  "all_local_markdown_links_valid": true,
+  "full_momentum_not_claimed_verified": true,
+  "live_solver_execution_in_this_skill_validation": false,
+  "ui_metadata_utf8_valid": true,
+  "final_word_output_valid": true,
+  "independent_offline_forward_test_completed": true
+}
