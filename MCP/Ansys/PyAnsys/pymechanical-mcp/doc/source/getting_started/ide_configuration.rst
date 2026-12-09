@@ -6,6 +6,27 @@ IDE and client configuration
 PyMechanical-MCP works with any MCP-compatible client. This page covers
 common integrations: Claude Code, Visual Studio Code, and Claude Desktop.
 
+Prerequisite: install uv and Git
+--------------------------------
+
+Install uv, which provides ``uvx``, and `Git <https://git-scm.com/downloads>`_
+before using the ``uvx`` examples on this page. Git is required because ``uvx``
+downloads and runs PyMechanical-MCP directly from this repository without
+cloning it. Follow the `uv installation instructions
+<https://docs.astral.sh/uv/getting-started/installation/>`_.
+
+For example, on Windows:
+
+.. code-block:: bash
+
+   powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+
+On macOS and Linux:
+
+.. code-block:: bash
+
+   curl -LsSf https://astral.sh/uv/install.sh | sh
+
 Claude Code
 -----------
 
@@ -136,7 +157,7 @@ and then point Visual Studio Code at it:
      "servers": {
        "pymechanical-mcp": {
          "type": "http",
-         "url": "http://127.0.0.1:8080"
+         "url": "http://127.0.0.1:8080/mcp"
        }
      }
    }
@@ -219,7 +240,7 @@ HTTP transport
       # With CORS origins for web clients
       ansys-mechanical-mcp --transport http --cors-origins "http://localhost:3000"
 
-#. Configure your client to connect to ``http://[server-ip]:8080``.
+#. Configure your client to connect to ``http://[server-ip]:8080/mcp``.
 
 Claude Code versus Visual Studio Code
 --------------------------------------
@@ -340,7 +361,7 @@ Integrate with Docker
         "servers": {
           "pymechanical-mcp": {
             "type": "http",
-            "url": "http://localhost:8080"
+            "url": "http://localhost:8080/mcp"
           }
         }
       }

@@ -30,7 +30,6 @@ from ansys.mechanical.mcp.tools import (
     disconnect_from_mechanical,
     download_file,
     get_model_info,
-    get_session_diagnostics,
     launch_mechanical,
     list_files,
     list_mechanical_instances,
@@ -125,13 +124,38 @@ class TestCheckMechanicalStatus:
 
 @pytest.mark.unit
 class TestSessionDiagnostics:
+    def test_disconnected_status_includes_diagnostics(self, mock_context_no_mechanical):
+        data = json.loads(check_mechanical_status(mock_context_no_mechanical))
+        assert data["mechanical_connected"] is False
+        assert data["mechanical_alive"] is False
+        assert data["operation_in_progress"] is None
+        assert "grpc_transport_mode" in data
+        assert "persistent_python" in data
+
+    def test_liveness_failure_still_returns_diagnostics(self, mock_context):
+        from unittest.mock import PropertyMock
+
+        mechanical = mock_context.request_context.lifespan_context.mechanical
+        type(mechanical).is_alive = PropertyMock(side_effect=RuntimeError("RPC unavailable"))
+        data = json.loads(check_mechanical_status(mock_context))
+        assert data["mechanical_alive"] is False
+        assert "persistent_python" in data
+
+    @pytest.mark.asyncio
+    async def test_only_consolidated_status_tool_is_registered(self):
+        from ansys.mechanical.mcp import app
+
+        names = {tool.name for tool in await app._local_provider._list_tools()}
+        assert "check_mechanical_status" in names
+        assert "get_session_diagnostics" not in names
+
     def test_reports_connection_and_python_session_state(self, mock_context):
         session = MagicMock()
         session.is_running.return_value = True
         session.python_executable = "C:/Python/python.exe"
         mock_context.request_context.lifespan_context.python_session = session
 
-        data = json.loads(get_session_diagnostics(mock_context))
+        data = json.loads(check_mechanical_status(mock_context))
 
         assert data["mechanical_connected"] is True
         assert data["persistent_python"]["running"] is True
@@ -140,7 +164,7 @@ class TestSessionDiagnostics:
     def test_reports_missing_python_session(self, mock_context):
         mock_context.request_context.lifespan_context.python_session = None
 
-        data = json.loads(get_session_diagnostics(mock_context))
+        data = json.loads(check_mechanical_status(mock_context))
 
         assert data["persistent_python"]["available"] is False
         assert data["persistent_python"]["running"] is False
@@ -151,7 +175,7 @@ class TestSessionDiagnostics:
         session.python_executable = "python"
         mock_context.request_context.lifespan_context.python_session = session
 
-        data = json.loads(get_session_diagnostics(mock_context))
+        data = json.loads(check_mechanical_status(mock_context))
 
         assert data["persistent_python"]["running"] is False
         assert data["persistent_python"]["error"] == "process unavailable"
@@ -496,8 +520,8 @@ class TestDisconnectFromMechanical:
 
     @pytest.mark.asyncio
     async def test_disconnect_success(self, mock_context):
-        """Test disconnecting from Mechanical successfully."""
-        # Store reference to check exit was called
+        """Disconnecting from a launched instance shuts it down."""
+        mock_context.request_context.lifespan_context.owns_mechanical = True
         mechanical_ref = mock_context.request_context.lifespan_context.mechanical
 
         result = await disconnect_from_mechanical(mock_context)
@@ -505,12 +529,58 @@ class TestDisconnectFromMechanical:
         # Verify successful disconnection
         assert isinstance(result, str)
         assert "Successfully disconnected from Mechanical" in result
+        assert "closed the instance" in result
 
         # Verify exit was called on the original object
         mechanical_ref.exit.assert_called_once()
 
         # Verify Mechanical was removed from context
         assert mock_context.request_context.lifespan_context.mechanical is None
+        assert mock_context.request_context.lifespan_context.owns_mechanical is False
+
+    @pytest.mark.asyncio
+    async def test_disconnect_attached_instance_is_left_running(self, mock_context):
+        """An attached instance must be released without a shutdown request."""
+        mechanical_ref = mock_context.request_context.lifespan_context.mechanical
+        assert mock_context.request_context.lifespan_context.owns_mechanical is False
+
+        result = await disconnect_from_mechanical(mock_context)
+
+        assert "Successfully disconnected from Mechanical" in result
+        assert "left running" in result
+        mechanical_ref.exit.assert_not_called()
+        assert mock_context.request_context.lifespan_context.mechanical is None
+        mock_context.send_notification.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_connect_then_disconnect_never_shuts_down(self, mock_context_no_mechanical):
+        """The connect -> disconnect path must never send a shutdown request."""
+        attached = MagicMock()
+        attached.version = "261"
+        with patch(
+            "ansys.mechanical.mcp.tools.pymechanical.connect_to_mechanical",
+            return_value=attached,
+        ):
+            await connect_to_mechanical(mock_context_no_mechanical)
+
+        assert mock_context_no_mechanical.request_context.lifespan_context.owns_mechanical is False
+        await disconnect_from_mechanical(mock_context_no_mechanical)
+        attached.exit.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_launch_then_disconnect_shuts_down(self, mock_context_no_mechanical):
+        """The launch -> disconnect path must still close the launched instance."""
+        launched = MagicMock()
+        launched.version = "261"
+        with patch(
+            "ansys.mechanical.mcp.tools.pymechanical.launch_mechanical",
+            return_value=launched,
+        ):
+            await launch_mechanical(mock_context_no_mechanical, batch=True)
+
+        assert mock_context_no_mechanical.request_context.lifespan_context.owns_mechanical is True
+        await disconnect_from_mechanical(mock_context_no_mechanical)
+        launched.exit.assert_called_once()
 
     @pytest.mark.asyncio
     async def test_disconnect_no_connection(self, mock_context_no_mechanical):
@@ -537,6 +607,7 @@ class TestDisconnectFromMechanical:
     @pytest.mark.asyncio
     async def test_disconnect_error_during_exit(self, mock_context):
         """Test handling errors during disconnection."""
+        mock_context.request_context.lifespan_context.owns_mechanical = True
         mock_context.request_context.lifespan_context.mechanical._ip = "127.0.0.1"
         mock_context.request_context.lifespan_context.mechanical._port = 10000
         mock_context.request_context.lifespan_context.mechanical.exit.side_effect = Exception(
@@ -555,6 +626,7 @@ class TestDisconnectFromMechanical:
     @pytest.mark.asyncio
     async def test_disconnect_connection_lost(self, mock_context):
         """Test disconnecting when connection is already lost."""
+        mock_context.request_context.lifespan_context.owns_mechanical = True
         mock_context.request_context.lifespan_context.mechanical._ip = "127.0.0.1"
         mock_context.request_context.lifespan_context.mechanical._port = 10000
         mock_context.request_context.lifespan_context.mechanical.exit.side_effect = ConnectionError(
@@ -626,6 +698,8 @@ class TestLaunchMechanical:
                 loglevel="INFO",
                 cleanup_on_exit=True,
                 start_timeout=300,
+                allow_input=False,
+                start_instance=True,
             )
 
             # Verify Mechanical was stored in context
@@ -666,6 +740,8 @@ class TestLaunchMechanical:
                 loglevel="INFO",
                 cleanup_on_exit=True,
                 start_timeout=300,
+                allow_input=False,
+                start_instance=True,
                 port=10050,
             )
 
@@ -689,19 +765,30 @@ class TestLaunchMechanical:
                 "ansys.mechanical.mcp.tools.resolve_transport_mode",
                 return_value=(None, None),
             ),
+            patch("ansys.mechanical.mcp.tools._pypim_configured", return_value=False),
+            patch(
+                "ansys.mechanical.mcp.tools.atp.get_mechanical_path",
+                return_value="C:/ANSYS/v252/aisol/bin/winx64/AnsysWBU.exe",
+            ) as mock_find,
         ):
             result = await launch_mechanical(mock_context_no_mechanical, version="252")
 
             # Verify successful launch
             assert "Successfully launched Mechanical" in result
             assert "2025 R2" in result
+            assert "C:/ANSYS/v252/aisol/bin/winx64/AnsysWBU.exe" in result
 
-            # Verify launch_mechanical was called with version
+            # The executable of the requested release is resolved, because
+            # PyMechanical ignores ``version`` for local launches.
+            mock_find.assert_called_once_with(allow_input=False, version=252)
             mock_launch.assert_called_once_with(
                 batch=False,
                 loglevel="INFO",
                 cleanup_on_exit=True,
                 start_timeout=300,
+                allow_input=False,
+                start_instance=True,
+                exec_file="C:/ANSYS/v252/aisol/bin/winx64/AnsysWBU.exe",
                 version="252",
             )
 
@@ -734,6 +821,8 @@ class TestLaunchMechanical:
                 loglevel="INFO",
                 cleanup_on_exit=True,
                 start_timeout=300,
+                allow_input=False,
+                start_instance=True,
             )
 
     @pytest.mark.asyncio
@@ -765,6 +854,8 @@ class TestLaunchMechanical:
                 loglevel="INFO",
                 cleanup_on_exit=True,
                 start_timeout=300,
+                allow_input=False,
+                start_instance=True,
             )
 
     @pytest.mark.parametrize("action", ["decline", "cancel"])
@@ -799,6 +890,8 @@ class TestLaunchMechanical:
                 loglevel="INFO",
                 cleanup_on_exit=True,
                 start_timeout=300,
+                allow_input=False,
+                start_instance=True,
             )
 
     @pytest.mark.asyncio
@@ -828,6 +921,8 @@ class TestLaunchMechanical:
                 loglevel="INFO",
                 cleanup_on_exit=True,
                 start_timeout=300,
+                allow_input=False,
+                start_instance=True,
             )
 
     @pytest.mark.asyncio
@@ -848,6 +943,7 @@ class TestLaunchMechanical:
                 "ansys.mechanical.mcp.tools.resolve_transport_mode",
                 return_value=(None, None),
             ),
+            patch("ansys.mechanical.mcp.tools.atp.version_from_path", return_value=241),
         ):
             result = await launch_mechanical(
                 mock_context_no_mechanical,
@@ -867,6 +963,8 @@ class TestLaunchMechanical:
                 loglevel="INFO",
                 cleanup_on_exit=True,
                 start_timeout=300,
+                allow_input=False,
+                start_instance=True,
                 exec_file=exec_path,
                 port=10001,
                 version="241",
@@ -991,6 +1089,8 @@ class TestLaunchMechanical:
                 loglevel="INFO",
                 cleanup_on_exit=True,
                 start_timeout=300,
+                allow_input=False,
+                start_instance=True,
                 port=10060,
             )
 
@@ -1392,6 +1492,60 @@ class TestDownloadFile:
 
         assert "Error downloading file" in result
 
+    def test_download_file_resolves_bare_name_to_full_path(self, mock_context, tmp_path):
+        """A bare file name must resolve to the full path list_files() returns.
+
+        Mechanical.download() matches ``file_name`` exactly against list_files()
+        output (full paths) or as a glob; a bare base name matches neither.
+        """
+        mechanical = mock_context.request_context.lifespan_context.mechanical
+        full_path = r"C:\Work\AnsysMech1234\beam.step"
+        mechanical.list_files.return_value = [full_path]
+        mechanical.download.return_value = [str(tmp_path / "beam.step")]
+
+        result = download_file(mock_context, "beam.step", str(tmp_path))
+
+        assert "Successfully downloaded" in result
+        mechanical.download.assert_called_once_with(
+            full_path, target_dir=str(tmp_path), progress_bar=False
+        )
+
+    def test_download_file_exact_full_path_passes_through(self, mock_context, tmp_path):
+        """A caller-supplied full path that already matches must not be altered."""
+        mechanical = mock_context.request_context.lifespan_context.mechanical
+        full_path = r"C:\Work\AnsysMech1234\beam.step"
+        mechanical.list_files.return_value = [full_path]
+        mechanical.download.return_value = [str(tmp_path / "beam.step")]
+
+        download_file(mock_context, full_path, str(tmp_path))
+
+        mechanical.download.assert_called_once_with(
+            full_path, target_dir=str(tmp_path), progress_bar=False
+        )
+
+    def test_download_file_glob_pattern_passes_through(self, mock_context):
+        """A caller-supplied glob pattern must be forwarded unresolved."""
+        mechanical = mock_context.request_context.lifespan_context.mechanical
+        mechanical.list_files.return_value = [r"C:\Work\AnsysMech1234\beam.step"]
+        mechanical.download.return_value = []
+
+        download_file(mock_context, "*.step")
+
+        mechanical.download.assert_called_once_with("*.step", target_dir=None, progress_bar=False)
+
+    def test_download_file_ambiguous_basename(self, mock_context):
+        """Multiple remote files sharing a base name must be reported, not guessed."""
+        mechanical = mock_context.request_context.lifespan_context.mechanical
+        mechanical.list_files.return_value = [
+            r"C:\Work\A\beam.step",
+            r"C:\Work\B\beam.step",
+        ]
+
+        result = download_file(mock_context, "beam.step")
+
+        assert "Multiple files named" in result
+        mechanical.download.assert_not_called()
+
 
 @pytest.mark.unit
 class TestClearMechanical:
@@ -1452,6 +1606,34 @@ class TestGetModelInfo:
 
         assert "Error getting model info" in result
 
+    def test_get_model_info_collects_scoping_context(self, mock_context):
+        """The script must gather the context needed to scope loads and results."""
+        mechanical = mock_context.request_context.lifespan_context.mechanical
+        mechanical.run_python_script.return_value = "{}"
+
+        get_model_info(mock_context)
+
+        script = mechanical.run_python_script.call_args[0][0]
+        for key in (
+            "named_selections",
+            "materials",
+            "unit_system",
+            "boundary_conditions",
+            "analyses",
+        ):
+            assert f"'{key}'" in script
+
+    def test_get_model_info_does_not_mutate_mesh_metric(self, mock_context):
+        """Reading model info must never assign MeshMetric, which would edit the model."""
+        mechanical = mock_context.request_context.lifespan_context.mechanical
+        mechanical.run_python_script.return_value = "{}"
+
+        get_model_info(mock_context)
+
+        script = mechanical.run_python_script.call_args[0][0]
+        assert "mesh.MeshMetric =" not in script
+        assert "str(mesh.MeshMetric)" in script
+
 
 @pytest.mark.unit
 class TestScreenshot:
@@ -1500,6 +1682,35 @@ class TestScreenshot:
         # Should handle error gracefully
         assert len(result) >= 1
 
+    @pytest.mark.parametrize(
+        ("view_type", "expected_call"),
+        [
+            ("model", "Model.Geometry.Activate()"),
+            ("mesh", "Model.Mesh.Activate()"),
+            ("result", "_child.Activate()"),
+        ],
+    )
+    def test_screenshot_activates_requested_view(self, mock_context, view_type, expected_call):
+        """view_type must activate the matching object instead of being ignored."""
+        mechanical = mock_context.request_context.lifespan_context.mechanical
+        mechanical.run_python_script.return_value = "{}"
+
+        with patch("tempfile.mkstemp", return_value=(0, "shot.png")), patch("os.close"):
+            screenshot(mock_context, view_type=view_type)
+
+        script = mechanical.run_python_script.call_args[0][0]
+        assert f'requested_view = "{view_type}"' in script
+        assert expected_call in script
+
+    def test_screenshot_rejects_invalid_view_type(self, mock_context):
+        """An unsupported view_type must fail fast without contacting Mechanical."""
+        mechanical = mock_context.request_context.lifespan_context.mechanical
+
+        result = screenshot(mock_context, view_type="not-a-view")
+
+        assert "Invalid view_type" in result[0].text
+        mechanical.run_python_script.assert_not_called()
+
 
 @pytest.mark.unit
 class TestSaveProject:
@@ -1535,6 +1746,19 @@ class TestSaveProject:
         assert "Project saved to" in result
         assert file_path in result
 
+    def test_save_project_as_new_path_overwrites(self, mock_context, tmp_path):
+        """SaveAs must pass overwrite=True so re-saving to the same path succeeds."""
+        from ansys.mechanical.mcp.tools import save_project
+
+        file_path = str(tmp_path / "test_project.mechdb")
+        mechanical = mock_context.request_context.lifespan_context.mechanical
+        mechanical.run_python_script.return_value = ""
+
+        save_project(mock_context, file_path=file_path)
+
+        script = mechanical.run_python_script.call_args[0][0]
+        assert script == f"ExtAPI.DataModel.Project.SaveAs({json.dumps(file_path)}, True)"
+
     def test_save_project_adds_extension(self, mock_context, tmp_path):
         """Test that .mechdb extension is added if missing."""
         from ansys.mechanical.mcp.tools import save_project
@@ -1546,12 +1770,36 @@ class TestSaveProject:
         assert "Project saved to" in result
         assert ".mechdb" in result
 
-    def test_save_project_invalid_directory(self, mock_context):
-        """Test saving project to non-existent directory."""
+    def test_save_project_does_not_require_local_directory(self, mock_context):
+        """The target path is resolved on Mechanical, which may be remote, so a
+        locally-nonexistent directory must not block the save.
+        """
         from ansys.mechanical.mcp.tools import save_project
 
+        mechanical = mock_context.request_context.lifespan_context.mechanical
+        mechanical.run_python_script.return_value = ""
+
         result = save_project(mock_context, file_path="/nonexistent_xyz_dir/subdir/project.mechdb")
-        assert "Directory does not exist" in result
+
+        assert "Project saved to" in result
+        mechanical.run_python_script.assert_called_once()
+
+    def test_save_project_in_place_never_saved_gives_clear_message(self, mock_context):
+        """Project.Save() on a never-saved project must not leak a raw traceback."""
+        from ansys.mechanical.mcp.tools import save_project
+
+        mock_context.request_context.lifespan_context.mechanical.run_python_script.side_effect = (
+            Exception(
+                "System.Exception: Project is never saved before, call 'SaveAs' "
+                "method with a filePath instead."
+            )
+        )
+
+        result = save_project(mock_context)
+
+        assert "has not been saved yet" in result
+        assert "Traceback" not in result
+        assert "IronPython" not in result
 
     def test_save_project_error(self, mock_context):
         """Test error handling during save."""
@@ -1577,12 +1825,35 @@ class TestOpenProject:
         result = open_project(mock_context_no_mechanical, "test.mechdb")
         assert "No Mechanical connection is available" in result
 
-    def test_open_project_file_not_found(self, mock_context):
-        """Test opening a non-existent project file."""
+    def test_open_project_attempts_remote_path_not_present_locally(self, mock_context):
+        """The path is resolved on Mechanical (possibly remote), so a path that
+        does not exist on the local MCP server filesystem must still be attempted.
+        """
         from ansys.mechanical.mcp.tools import open_project
 
+        mechanical = mock_context.request_context.lifespan_context.mechanical
+        mechanical.run_python_script.side_effect = [
+            "",
+            '{"name": "RemoteProject", "product_version": "2025 R2"}',
+        ]
+
         result = open_project(mock_context, "Z:\\nonexistent\\project.mechdb")
-        assert "Project file not found" in result
+
+        assert "Project opened successfully" in result
+        assert mechanical.run_python_script.call_count == 2
+
+    def test_open_project_failure_hints_when_path_missing_locally(self, mock_context):
+        """A failed open for a locally-absent path should hint at the remote-path cause."""
+        from ansys.mechanical.mcp.tools import open_project
+
+        mock_context.request_context.lifespan_context.mechanical.run_python_script.side_effect = (
+            Exception("File not found")
+        )
+
+        result = open_project(mock_context, "Z:\\nonexistent\\project.mechdb")
+
+        assert "Error opening project" in result
+        assert "different machine" in result
 
     def test_open_project_invalid_extension(self, mock_context, tmp_path):
         """Test opening a file with wrong extension."""
@@ -1705,6 +1976,31 @@ class TestSolveAnalysis:
         assert data["success"] is False
         assert "gRPC connection lost" in data["error"]
 
+    @pytest.mark.parametrize("wait", [True, False])
+    def test_solve_honors_wait(self, mock_context, wait):
+        """The wait argument must reach Analysis.Solve instead of being ignored."""
+        from ansys.mechanical.mcp.tools import solve_analysis
+
+        mechanical = mock_context.request_context.lifespan_context.mechanical
+        mechanical.run_python_script.return_value = json.dumps({"success": True})
+
+        solve_analysis(mock_context, wait=wait)
+
+        script = mechanical.run_python_script.call_args[0][0]
+        assert f"analysis.Solve({wait})" in script
+        assert f'"waited": {wait}' in script
+
+    def test_solve_script_uses_requested_analysis(self, mock_context):
+        """The analysis index must be embedded in the generated script."""
+        from ansys.mechanical.mcp.tools import solve_analysis
+
+        mechanical = mock_context.request_context.lifespan_context.mechanical
+        mechanical.run_python_script.return_value = json.dumps({"success": True})
+
+        solve_analysis(mock_context, analysis_index=2)
+
+        assert "Model.Analyses[2]" in mechanical.run_python_script.call_args[0][0]
+
 
 @pytest.mark.unit
 class TestExportResults:
@@ -1817,59 +2113,238 @@ class TestExportResults:
         assert data["success"] is False
         assert "Export error" in data["error"]
 
+    def test_export_uses_requested_analysis(self, mock_context, tmp_path):
+        """Results must come from the analysis the caller solved, not always index 0."""
+        from ansys.mechanical.mcp.tools import export_results
+
+        mechanical = mock_context.request_context.lifespan_context.mechanical
+        mechanical.run_python_script.return_value = json.dumps({"success": True})
+
+        export_results(mock_context, analysis_index=2, output_dir=str(tmp_path))
+
+        script = mechanical.run_python_script.call_args[0][0]
+        assert "analysis_index = 2" in script
+        assert "Model.Analyses[analysis_index].Solution" in script
+        assert "Model.Analyses[0].Solution" not in script
+
+    def test_export_script_guards_out_of_range_index(self, mock_context, tmp_path):
+        """An out-of-range index must be reported rather than raising inside Mechanical."""
+        from ansys.mechanical.mcp.tools import export_results
+
+        mechanical = mock_context.request_context.lifespan_context.mechanical
+        mechanical.run_python_script.return_value = json.dumps({"success": True})
+
+        export_results(mock_context, analysis_index=99, output_dir=str(tmp_path))
+
+        script = mechanical.run_python_script.call_args[0][0]
+        assert "is out of range" in script
+        assert "index_error" in script
+
+
+@pytest.mark.unit
+class TestGetResultsSummary:
+    """Tests for the get_results_summary tool."""
+
+    def test_no_mechanical(self, mock_context_no_mechanical):
+        """Without a connection a structured not_connected error is returned."""
+        from ansys.mechanical.mcp.tools import get_results_summary
+
+        data = json.loads(get_results_summary(mock_context_no_mechanical))
+        assert data["success"] is False
+        assert data["error_code"] == "not_connected"
+
+    def test_returns_result_values(self, mock_context):
+        """Result extrema are returned to the caller instead of file paths."""
+        from ansys.mechanical.mcp.tools import get_results_summary
+
+        payload = {
+            "success": True,
+            "analysis_count": 1,
+            "analyses": [
+                {
+                    "analysis_index": 0,
+                    "analysis_name": "Static Structural",
+                    "solution_status": "Done",
+                    "result_count": 1,
+                    "results": [
+                        {
+                            "name": "Equivalent Stress",
+                            "type": "EquivalentStress",
+                            "maximum": {"value": 213.7, "unit": "MPa"},
+                        }
+                    ],
+                }
+            ],
+        }
+        mechanical = mock_context.request_context.lifespan_context.mechanical
+        mechanical.run_python_script.return_value = json.dumps(payload)
+
+        data = json.loads(get_results_summary(mock_context))
+
+        assert data["analyses"][0]["results"][0]["maximum"]["value"] == 213.7
+
+    def test_all_analyses_by_default(self, mock_context):
+        """Omitting analysis_index reports every analysis."""
+        from ansys.mechanical.mcp.tools import get_results_summary
+
+        mechanical = mock_context.request_context.lifespan_context.mechanical
+        mechanical.run_python_script.return_value = json.dumps({"success": True})
+
+        get_results_summary(mock_context)
+
+        assert "analysis_filter = None" in mechanical.run_python_script.call_args[0][0]
+
+    def test_filters_by_analysis_index(self, mock_context):
+        """A supplied analysis_index is injected as an int literal."""
+        from ansys.mechanical.mcp.tools import get_results_summary
+
+        mechanical = mock_context.request_context.lifespan_context.mechanical
+        mechanical.run_python_script.return_value = json.dumps({"success": True})
+
+        get_results_summary(mock_context, analysis_index=2)
+
+        assert "analysis_filter = 2" in mechanical.run_python_script.call_args[0][0]
+
+    def test_rejects_negative_index(self, mock_context):
+        """A negative index is rejected before reaching Mechanical."""
+        from ansys.mechanical.mcp.tools import get_results_summary
+
+        mechanical = mock_context.request_context.lifespan_context.mechanical
+
+        data = json.loads(get_results_summary(mock_context, analysis_index=-1))
+
+        assert data["error_code"] == "invalid_arguments"
+        mechanical.run_python_script.assert_not_called()
+
+    def test_empty_response(self, mock_context):
+        """An empty response is reported as an upstream error."""
+        from ansys.mechanical.mcp.tools import get_results_summary
+
+        mock_context.request_context.lifespan_context.mechanical.run_python_script.return_value = ""
+
+        data = json.loads(get_results_summary(mock_context))
+
+        assert data["error_code"] == "upstream_error"
+
+    def test_exception(self, mock_context):
+        """Errors from Mechanical are surfaced as structured errors."""
+        from ansys.mechanical.mcp.tools import get_results_summary
+
+        mock_context.request_context.lifespan_context.mechanical.run_python_script.side_effect = (
+            Exception("gRPC connection lost")
+        )
+
+        data = json.loads(get_results_summary(mock_context))
+
+        assert data["error_code"] == "upstream_error"
+        assert "gRPC connection lost" in data["error"]
+
 
 @pytest.mark.unit
 class TestRequiresMechanicalVisibility:
     """Tests for Mechanical-connection-aware tool visibility."""
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("operation", ["connect", "launch", "disconnect"])
+    async def test_notification_failure_does_not_change_lifecycle_outcome(
+        self, operation, mock_context_no_mechanical
+    ):
+        context = mock_context_no_mechanical
+        context.send_notification.side_effect = RuntimeError("Client stream closed")
+        mechanical = MagicMock()
+        mechanical.version = "261"
+        mechanical.project_directory = "project"
+        lifespan = context.request_context.lifespan_context
+        with (
+            patch("ansys.mechanical.mcp.tools.app"),
+            patch("ansys.mechanical.mcp.tools._is_docker", return_value=False),
+            patch(
+                "ansys.mechanical.mcp.tools.pymechanical.connect_to_mechanical",
+                return_value=mechanical,
+            ),
+            patch(
+                "ansys.mechanical.mcp.tools.pymechanical.launch_mechanical", return_value=mechanical
+            ),
+        ):
+            if operation == "connect":
+                result = await connect_to_mechanical(context, transport_mode="insecure")
+            elif operation == "launch":
+                result = await launch_mechanical(context, batch=True, transport_mode="insecure")
+            else:
+                lifespan.mechanical = mechanical
+                lifespan.owns_mechanical = False
+                result = await disconnect_from_mechanical(context)
+        assert result.startswith("Successfully")
+        assert lifespan.mechanical is (None if operation == "disconnect" else mechanical)
+        if operation == "disconnect":
+            mechanical.exit.assert_not_called()
+
+    @staticmethod
+    def _notified(context):
+        from mcp.types import ToolListChangedNotification
+
+        context.send_notification.assert_awaited_once()
+        notification = context.send_notification.await_args.args[0]
+        assert isinstance(notification, ToolListChangedNotification)
+
+    @pytest.mark.asyncio
     async def test_connect_enables_requires_mechanical_tools(self, mock_context_no_mechanical):
-        """Successful connect_to_mechanical should call ctx.enable_components for the tag."""
+        """Successful connect enables the server rule and notifies the client."""
         mock_mechanical = MagicMock()
         mock_mechanical.version = "2024 R2"
         mock_mechanical._ip = "127.0.0.1"
         mock_mechanical._port = 10000
 
-        with patch(
-            "ansys.mechanical.mcp.tools.pymechanical.connect_to_mechanical",
-            return_value=mock_mechanical,
+        with (
+            patch(
+                "ansys.mechanical.mcp.tools.pymechanical.connect_to_mechanical",
+                return_value=mock_mechanical,
+            ),
+            patch("ansys.mechanical.mcp.tools.app") as app,
         ):
             await connect_to_mechanical(mock_context_no_mechanical)
-            mock_context_no_mechanical.enable_components.assert_called_once_with(
-                tags={"requires_mechanical"}
-            )
+        app.enable.assert_called_with(tags={"requires_mechanical"})
+        self._notified(mock_context_no_mechanical)
 
     @pytest.mark.asyncio
     async def test_connect_does_not_enable_on_failure(self, mock_context_no_mechanical):
-        """Failed connect_to_mechanical should not call ctx.enable_components."""
-        with patch(
-            "ansys.mechanical.mcp.tools.pymechanical.connect_to_mechanical",
-            side_effect=Exception("Connection refused"),
+        """Failed connect_to_mechanical leaves visibility unchanged."""
+        with (
+            patch(
+                "ansys.mechanical.mcp.tools.pymechanical.connect_to_mechanical",
+                side_effect=Exception("Connection refused"),
+            ),
+            patch("ansys.mechanical.mcp.tools.app") as app,
         ):
             await connect_to_mechanical(mock_context_no_mechanical)
-            mock_context_no_mechanical.enable_components.assert_not_called()
+        app.enable.assert_not_called()
+        mock_context_no_mechanical.send_notification.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_launch_enables_requires_mechanical_tools(self, mock_context_no_mechanical):
-        """Successful launch_mechanical should call ctx.enable_components for the tag."""
+        """Successful launch enables the server rule and notifies the client."""
         mock_mechanical = MagicMock()
         mock_mechanical.version = "2024 R2"
         mock_mechanical.project_directory = "/tmp/proj"
 
-        with patch(
-            "ansys.mechanical.mcp.tools.pymechanical.launch_mechanical",
-            return_value=mock_mechanical,
+        with (
+            patch(
+                "ansys.mechanical.mcp.tools.pymechanical.launch_mechanical",
+                return_value=mock_mechanical,
+            ),
+            patch("ansys.mechanical.mcp.tools.app") as app,
         ):
             await launch_mechanical(mock_context_no_mechanical)
-            mock_context_no_mechanical.enable_components.assert_called_once_with(
-                tags={"requires_mechanical"}
-            )
+        app.enable.assert_called_with(tags={"requires_mechanical"})
+        self._notified(mock_context_no_mechanical)
 
     @pytest.mark.asyncio
     async def test_disconnect_disables_requires_mechanical_tools(self, mock_context):
-        """Successful disconnect_from_mechanical should call ctx.disable_components."""
-        await disconnect_from_mechanical(mock_context)
-        mock_context.disable_components.assert_called_once_with(tags={"requires_mechanical"})
+        """Disconnect disables the server rule and notifies the client."""
+        with patch("ansys.mechanical.mcp.tools.app") as app:
+            await disconnect_from_mechanical(mock_context)
+        app.disable.assert_called_once_with(tags={"requires_mechanical"})
+        self._notified(mock_context)
 
     def test_no_tool_surface_drift(self):
         """Every tool must be in the always-available allowlist or carry
@@ -1898,7 +2373,6 @@ class TestRequiresMechanicalVisibility:
         ALWAYS_AVAILABLE_TOOLS = {
             "check_mechanical_installed",
             "check_mechanical_status",
-            "get_session_diagnostics",
             "launch_mechanical",
             "connect_to_mechanical",
             "list_mechanical_instances",

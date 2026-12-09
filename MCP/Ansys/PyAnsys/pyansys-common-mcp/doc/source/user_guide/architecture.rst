@@ -63,7 +63,7 @@ handles errors.
 PyAnsysBaseAppContext
 ---------------------
 
-``PyAnsysBaseAppContent`` is the dataclass that holds the shared state accessible from all MCP tools.
+``PyAnsysBaseAppContext`` is the dataclass that holds the shared state accessible from all MCP tools.
 
 **Built-in fields:**
 
@@ -122,7 +122,10 @@ automatically injects it.
 
 .. code-block:: python
 
-   from mcp.server.fastmcp import Context
+   try:
+       from fastmcp import Context
+   except ImportError:  # MCP SDK < 2.0
+       from mcp.server.fastmcp import Context
 
    @mcp.tool()
    def my_tool(ctx: Context, param: str) -> str:
@@ -259,8 +262,6 @@ When Python sessions are enabled, you can customize the Python environment using
 parameters:
 
 .. code-block:: python
-
-   import sys
 
    # Use custom Python executable and working directory
    server = MyProductMCP(

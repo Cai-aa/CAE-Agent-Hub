@@ -1,4 +1,4 @@
-# Copyright (C) 2025 - 2026 ANSYS, Inc. and/or its affiliates.
+# Copyright (C) 2025 - 2026 Synopsys, Inc. and ANSYS, Inc. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 #
 #
@@ -80,6 +80,7 @@ class TestMainCliDispatch:
                     transport="http",
                     host="127.0.0.1",
                     port=8080,
+                    path=None,
                     middleware=None,
                 )
 
@@ -92,6 +93,7 @@ class TestMainCliDispatch:
                     transport="http",
                     host="0.0.0.0",
                     port=9000,
+                    path=None,
                     middleware=None,
                 )
 

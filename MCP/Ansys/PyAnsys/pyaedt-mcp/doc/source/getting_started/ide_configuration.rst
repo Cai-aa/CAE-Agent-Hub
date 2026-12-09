@@ -10,9 +10,13 @@ and Codex.
 Prerequisite: install uv
 ------------------------
 
-Install uv, which includes ``uvx``, before using the ``uvx`` examples below.
-``uvx`` downloads and runs PyAEDT-MCP without cloning this repository. Follow
-the `uv installation instructions <https://docs.astral.sh/uv/getting-started/installation/>`_.
+Install uv, which includes ``uvx``, and `Git <https://git-scm.com/downloads>`_
+before using the ``uvx`` examples below. Git is required because ``uvx``
+downloads and runs PyAEDT-MCP directly from this repository. Follow the `uv
+installation instructions <https://docs.astral.sh/uv/getting-started/installation/>`_.
+
+The examples explicitly select Python 3.13, the recommended version. uv downloads
+it if needed. PyAEDT-MCP requires Python 3.13 or later.
 
 For example, on Windows:
 
@@ -55,7 +59,7 @@ Transport configurations
 
          git clone https://github.com/ansys/pyaedt-mcp.git
          cd pyaedt-mcp
-         uv venv
+         uv venv --python 3.13
          uv pip install .
          .venv\Scripts\ansys-aedt-mcp --transport http --http-host 127.0.0.1 --http-port 8080
 
@@ -65,15 +69,25 @@ Transport configurations
 
          git clone https://github.com/ansys/pyaedt-mcp.git
          cd pyaedt-mcp
-         uv venv
+         uv venv --python 3.13
          uv pip install .
          .venv/bin/ansys-aedt-mcp --transport http --http-host 127.0.0.1 --http-port 8080
 
-      Or run the server directly with ``uvx`` without cloning the repository:
+      Or run the server directly with ``uvx`` without cloning the repository.
 
-      .. code-block:: console
+      **Windows PowerShell**
 
-         uvx --index-strategy unsafe-best-match \
+      .. code-block:: powershell
+
+         uvx --python 3.13 --index-strategy unsafe-best-match `
+           --from git+https://github.com/ansys/pyaedt-mcp.git ansys-aedt-mcp `
+           --transport http --http-host 127.0.0.1 --http-port 8080
+
+      **macOS or Linux**
+
+      .. code-block:: bash
+
+         uvx --python 3.13 --index-strategy unsafe-best-match \
            --from git+https://github.com/ansys/pyaedt-mcp.git ansys-aedt-mcp \
            --transport http --http-host 127.0.0.1 --http-port 8080
 
@@ -134,8 +148,8 @@ Transport configurations
 
       Stdio clients launch the local server automatically when needed. The
       following examples use ``uvx``. To run from a cloned repository instead,
-      create the virtual environment with ``uv venv`` and install the project
-      with ``uv pip install .``. Then replace ``uvx`` and its arguments with
+      create the virtual environment with ``uv venv --python 3.13`` and install
+      the project with ``uv pip install .``. Then replace ``uvx`` and its arguments with
       ``.venv\\Scripts\\ansys-aedt-mcp`` on Windows or
       ``.venv/bin/ansys-aedt-mcp`` on macOS and Linux.
 
@@ -155,6 +169,7 @@ Transport configurations
                      "type": "stdio",
                      "command": "uvx",
                      "args": [
+                       "--python", "3.13",
                        "--index-strategy", "unsafe-best-match",
                        "--from", "git+https://github.com/ansys/pyaedt-mcp.git",
                        "ansys-aedt-mcp"
@@ -171,7 +186,7 @@ Transport configurations
             .. code-block:: bash
 
                claude mcp add --transport stdio pyaedt-mcp -- \
-                 uvx --index-strategy unsafe-best-match \
+                 uvx --python 3.13 --index-strategy unsafe-best-match \
                  --from git+https://github.com/ansys/pyaedt-mcp.git ansys-aedt-mcp
 
             On Windows PowerShell, use a backtick (`` ` ``) instead of ``\`` for
@@ -192,6 +207,7 @@ Transport configurations
                      "type": "local",
                      "command": [
                        "uvx",
+                       "--python", "3.13",
                        "--index-strategy", "unsafe-best-match",
                        "--from", "git+https://github.com/ansys/pyaedt-mcp.git",
                        "ansys-aedt-mcp"
@@ -209,6 +225,7 @@ Transport configurations
                [mcp_servers.pyaedt-mcp]
                command = "uvx"
                args = [
+                 "--python", "3.13",
                  "--index-strategy", "unsafe-best-match",
                  "--from", "git+https://github.com/ansys/pyaedt-mcp.git",
                  "ansys-aedt-mcp"
@@ -256,15 +273,15 @@ configuration, or to the command used to start an HTTP server.
      - Enabled
      - Explicitly launch AEDT without its graphical interface.
    * - ``--connect``
-     - Disabled
+     - Off
      - Connect to AEDT when PyAEDT-MCP starts, using ``--machine`` and
        ``--port``. This locks the connection, disabling ``launch_aedt``,
        ``connect_to_aedt``, and ``disconnect_from_aedt`` for the server lifetime.
    * - ``--include-context``
-     - Disabled
+     - Off
      - Register the optional AEDT and PyAEDT workflow guidance tools.
    * - ``--dynamic-tool-discovery``
-     - Disabled
+     - Off
      - Hide AEDT-only tools until an AEDT connection is established, reducing
        the initial client context.
    * - ``--http-host HOST``

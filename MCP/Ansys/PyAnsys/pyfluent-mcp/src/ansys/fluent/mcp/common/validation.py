@@ -26,8 +26,6 @@ from __future__ import annotations
 import ast
 from collections import OrderedDict
 import hashlib
-import io
-import tokenize
 from typing import Iterable
 
 from ansys.fluent.mcp.common.models import RunCodeResult
@@ -152,6 +150,25 @@ _SAFE_DUNDER_READS: frozenset[str] = frozenset(
         "__class__",
     }
 )
+# Plain (non-dunder) attribute names that are never legitimate on a Fluent
+# settings path but are a known live-module escape hatch: several stdlib
+# modules on ``_ALLOWED_IMPORTS`` (e.g. ``dataclasses``, ``typing``) import
+# ``sys`` at module scope, so ``dataclasses.sys`` is a plain attribute that
+# resolves to the real, unrestricted ``sys`` module. From there,
+# ``sys.modules['os']`` / ``sys.modules['builtins']`` hands back the live,
+# unsandboxed module objects the restricted ``__builtins__`` was built to
+# withhold, regardless of how the resulting call is spelled (so this must be
+# blocked at the attribute-access level, not by name-matching individual
+# calls like ``os.system``).
+_FORBIDDEN_ATTRIBUTES: frozenset[str] = frozenset(
+    {
+        "sys",
+        "os",
+        "modules",
+        "builtins",
+        "subprocess",
+    }
+)
 _ALLOWED_BUILTINS: frozenset[str] = frozenset(
     {
         # value constructors
@@ -219,6 +236,68 @@ _ALLOWED_BUILTINS: frozenset[str] = frozenset(
         "None",
     }
 )
+
+
+# Supported alternatives for patterns the sandbox rejects. Each entry is
+# (trigger tokens, hint). A rejection message appends the hints whose
+# tokens appear in the rejected code or the flagged names, so the caller
+# learns the working call instead of retrying blind.
+_SANDBOX_ALTERNATIVES: tuple[tuple[tuple[str, ...], str], ...] = (
+    (
+        ("__delitem__", "del "),
+        "delete a named object with <collection>.delete(name_list=['name']) "
+        "(or <collection>.delete_child(name) on older releases)",
+    ),
+    (
+        ("__setitem__", "setattr", "__setattr__"),
+        "write settings by direct assignment (solver.settings.a.b = value) "
+        "or <object>.set_state({...})",
+    ),
+    (
+        ("mesh.check", "redirect_stdout", "contextlib"),
+        "for mesh checks use the mesh_quality(include_check=True) tool; stdout "
+        "is captured automatically and returned in the tool result",
+    ),
+    (
+        ("tui", "execute_tui"),
+        "use the settings API (solver.settings...). find_api(query=...) and "
+        "describe_path(paths=[...]) locate the settings path and its allowed values",
+    ),
+    (
+        ("open", "os", "shutil", "subprocess", "pathlib"),
+        "file I/O is not available in run_code; use solver.settings.file "
+        "commands (read_case, write_case, export) or the checkpoint_case tool",
+    ),
+    (
+        ("eval", "exec", "compile", "globals", "locals", "vars", "__import__"),
+        "dynamic execution is blocked; write the settings calls explicitly, and use "
+        "getattr(obj, 'name') for dynamic attribute reads",
+    ),
+)
+
+
+def sandbox_alternatives_hint(code: str, *, extra: Iterable[str] = ()) -> str:
+    """Return a ' Alternatives: ...' suffix for a sandbox rejection, or ''.
+
+    Parameters
+    ----------
+    code : str
+        The rejected source.
+    extra : Iterable[str]
+        Flagged names / calls reported by the validator.
+
+    Returns
+    -------
+    str
+        Suffix to append to the rejection message.
+    """
+    haystack = " ".join([code or "", *[str(item) for item in extra]])
+    hints = [
+        hint for tokens, hint in _SANDBOX_ALTERNATIVES if any(tok in haystack for tok in tokens)
+    ]
+    if not hints:
+        return ""
+    return " Alternatives: " + "; ".join(dict.fromkeys(hints)) + "."
 
 
 def validate_python_source(
@@ -345,18 +424,40 @@ def _validate_python_source_uncached(
             if name and name in forbidden:
                 flagged.append(name)
             # Block ``getattr(obj, '__class__')``-style reflection used
-            # to climb back up to ``object.__subclasses__()`` etc.
+            # to climb back up to ``object.__subclasses__()`` etc., and
+            # ``getattr(dataclasses, 'sys')``-style reflection that reaches
+            # the same live-module names ``_FORBIDDEN_ATTRIBUTES`` blocks
+            # when spelled as plain attribute access.
             if (
                 isinstance(node.func, ast.Name)
                 and node.func.id in {"getattr", "setattr", "delattr", "hasattr"}
                 and len(node.args) >= 2
                 and isinstance(node.args[1], ast.Constant)
                 and isinstance(node.args[1].value, str)
-                and node.args[1].value.startswith("__")
-                and node.args[1].value.endswith("__")
-                and node.args[1].value not in _SAFE_DUNDER_READS
+                and (
+                    (
+                        node.args[1].value.startswith("__")
+                        and node.args[1].value.endswith("__")
+                        and node.args[1].value not in _SAFE_DUNDER_READS
+                    )
+                    or node.args[1].value in _FORBIDDEN_ATTRIBUTES
+                )
             ):
                 flagged.append(f"{node.func.id}(..., {node.args[1].value!r})")
+            # Block ``"{0.__class__.__bases__}".format(x)``-style reflection.
+            # ``str.format``/``format_map`` resolve their ``{0.attr}`` /
+            # ``{0[key]}`` field syntax via CPython's C-level attribute/item
+            # protocol, not the Python ``getattr`` builtin, so neither the
+            # dunder/``_FORBIDDEN_ATTRIBUTES`` literal checks above nor the
+            # runtime-guarded ``getattr`` (see ``pyfluent._build_safe_builtins``)
+            # can see or stop the traversal. There is no legitimate use of
+            # this mini-language in Fluent automation snippets, so it is
+            # rejected outright rather than pattern-matched.
+            if isinstance(node.func, ast.Attribute) and node.func.attr in {
+                "format",
+                "format_map",
+            }:
+                flagged.append(f".{node.func.attr}(...)")
         if (
             isinstance(node, ast.Attribute)
             and node.attr.startswith("__")
@@ -365,6 +466,18 @@ def _validate_python_source_uncached(
             # block dunder attribute access (``__class__``/``__globals__``/...)
             if node.attr not in _SAFE_DUNDER_READS:
                 flagged.append(node.attr)
+        # Block live-module escape hatches (``dataclasses.sys``,
+        # ``typing.sys.modules['os']``, ...). See ``_FORBIDDEN_ATTRIBUTES``.
+        if isinstance(node, ast.Attribute) and node.attr in _FORBIDDEN_ATTRIBUTES:
+            flagged.append(node.attr)
+        # Same check for the literal-string-subscript form (``mod.modules['os']``).
+        if (
+            isinstance(node, ast.Subscript)
+            and isinstance(node.slice, ast.Constant)
+            and isinstance(node.slice.value, str)
+            and node.slice.value in _FORBIDDEN_ATTRIBUTES
+        ):
+            flagged.append(node.slice.value)
         # Block PyFluent TUI escape hatch: ``solver.tui.<anything>`` is a
         # text-command bridge that bypasses every settings-API guardrail
         # the rest of this validator enforces (no schema, no allowed-type
@@ -407,7 +520,7 @@ def _validate_python_source_uncached(
             error_code="tui_not_allowed",
             message=(
                 "TUI escape hatch is forbidden \u2014 use the settings API: "
-                f"{sorted(set(tui_flagged))}"
+                f"{sorted(set(tui_flagged))}" + sandbox_alternatives_hint(code, extra=("tui",))
             ),
         )
 
@@ -415,7 +528,10 @@ def _validate_python_source_uncached(
         return RunCodeResult(
             status="error",
             error_code="forbidden_call",
-            message=f"Forbidden call(s) detected: {sorted(set(flagged))}",
+            message=(
+                f"Forbidden call(s) detected: {sorted(set(flagged))}"
+                + sandbox_alternatives_hint(code, extra=tuple(flagged))
+            ),
         )
 
     if strict:
@@ -513,13 +629,19 @@ def _validate_python_source_uncached(
             return RunCodeResult(
                 status="error",
                 error_code="forbidden_import",
-                message=f"Imports outside allow-list: {sorted(set(bad_imports))}",
+                message=(
+                    f"Imports outside allow-list: {sorted(set(bad_imports))}"
+                    + sandbox_alternatives_hint(code, extra=tuple(bad_imports))
+                ),
             )
         if bad_names:
             return RunCodeResult(
                 status="error",
                 error_code="forbidden_name",
-                message=f"Names not in sandbox: {sorted(set(bad_names))[:10]}",
+                message=(
+                    f"Names not in sandbox: {sorted(set(bad_names))[:10]}"
+                    + sandbox_alternatives_hint(code, extra=tuple(bad_names))
+                ),
             )
 
     return RunCodeResult(
@@ -545,6 +667,16 @@ def _dotted_name(node: ast.AST) -> str | None:
     if isinstance(node, ast.Attribute):
         prefix = _dotted_name(node.value)
         return f"{prefix}.{node.attr}" if prefix else node.attr
+    if (
+        isinstance(node, ast.Subscript)
+        and isinstance(node.slice, ast.Constant)
+        and isinstance(node.slice.value, str)
+    ):
+        # Treat ``mod.modules['os']`` like ``mod.modules.os`` so a forbidden
+        # or sensitive name reached through a literal string subscript is
+        # visible to the same dotted-name matching as attribute access.
+        prefix = _dotted_name(node.value)
+        return f"{prefix}.{node.slice.value}" if prefix else node.slice.value
     return None
 
 
@@ -562,83 +694,3 @@ def _count_nodes(tree: ast.AST) -> int:
         Configured integer limit used by the helper.
     """
     return sum(1 for _ in ast.walk(tree))
-
-
-# ---------------------------------------------------------------------------
-# Python code sanitiser — fix common non-Pythonic tokens
-# ---------------------------------------------------------------------------
-
-# JavaScript / JSON-style tokens that are valid Python *names* but not the
-# correct Python constants. Generated or caller-provided code can emit
-# ``true`` / ``false`` / ``null`` instead of ``True`` / ``False`` /
-# ``None``.  These are legal NAME tokens so ``ast.parse`` succeeds, but
-# the code crashes at runtime with ``NameError``.
-_JS_TO_PYTHON: dict[str, str] = {
-    "true": "True",
-    "false": "False",
-    "null": "None",
-}
-
-
-def sanitize_python_code(code: str) -> tuple[str, list[str]]:
-    """Replace JavaScript-style Booleans/null with Python equivalents.
-
-    Uses the ``tokenize`` module so that replacements only affect
-    ``NAME`` tokens. Occurrences inside string literals or comments
-    are left untouched.
-
-    Returns ``(sanitized_code, fixes)`` where ``fixes`` is a list of
-    human-readable descriptions of each replacement made.  If no
-    replacements are needed, the original code is returned unchanged.
-
-    Parameters
-    ----------
-    code : str
-        Python code snippet to validate or execute.
-
-    Returns
-    -------
-    tuple[str, list[str]]
-        Collection containing the operation results.
-    """
-    if not code or not code.strip():
-        return code, []
-
-    try:
-        tokens = list(
-            tokenize.generate_tokens(io.StringIO(code).readline),
-        )
-    except tokenize.TokenError:
-        return code, []
-
-    # Collect replacements as (line, col_start, col_end, replacement).
-    edits: list[tuple[int, int, int, str, str]] = []
-    for tok in tokens:
-        if tok.type == tokenize.NAME and tok.string in _JS_TO_PYTHON:
-            replacement = _JS_TO_PYTHON[tok.string]
-            edits.append(
-                (
-                    tok.start[0],
-                    tok.start[1],
-                    tok.end[1],
-                    replacement,
-                    tok.string,
-                )
-            )
-
-    if not edits:
-        return code, []
-
-    lines = code.split("\n")
-    fixes: list[str] = []
-
-    # Apply in reverse order so column offsets stay valid.
-    for line_no, col_start, col_end, replacement, original in reversed(edits):
-        idx = line_no - 1
-        line = lines[idx]
-        lines[idx] = line[:col_start] + replacement + line[col_end:]
-        fixes.append(f"line {line_no}: {original} -> {replacement}")
-
-    # Report fixes in forward order for readability.
-    fixes.reverse()
-    return "\n".join(lines), fixes

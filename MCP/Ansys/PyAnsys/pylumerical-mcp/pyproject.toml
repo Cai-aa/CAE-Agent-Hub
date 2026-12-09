@@ -43,30 +43,30 @@ classifiers = [
 dependencies = [
     "ansys-lumerical-core>=0.3",
     "python-dotenv>=1.0.0",
-    "ansys-common-mcp>=0.3.3",
+    "ansys-common-mcp>=0.3.3"
 ]
 
 [project.optional-dependencies]
 tests = [
-    "ansys-common-mcp==0.3.3",
-    "ansys-lumerical-core==0.3.0",
+    "ansys-common-mcp==0.3.6",
+    "ansys-lumerical-core==0.4.0",
     "pytest==9.1.1",
     "pytest-asyncio==1.4.0",
-    "pytest-mock==3.15.1",
+    "pytest-mock==3.16.0",
     "pytest-timeout==2.4.0",
     "pytest-xdist==3.8.0",
     "pytest-cov==7.1.0",
-    "python-dotenv==1.2.3"
+    "python-dotenv==1.2.4"
 ]
 
 doc = [
-    "ansys-common-mcp==0.3.3",
-    "ansys-lumerical-core==0.3.0",
+    "ansys-common-mcp==0.3.6",
+    "ansys-lumerical-core==0.4.0",
     "ansys-sphinx-theme[autoapi,changelog]>=1.8.2",
     "numpydoc>=1.10.0",
-    "python-dotenv==1.2.3",
+    "python-dotenv==1.2.4",
     "sphinx>=9.1.0",
-    "sphinx-copybutton>=0.5.2",
+    "sphinx-copybutton>=0.5.2"
 ]
 
 [project.urls]

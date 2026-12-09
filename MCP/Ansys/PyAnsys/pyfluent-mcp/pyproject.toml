@@ -4,7 +4,7 @@ build-backend = "flit_core.buildapi"
 
 [project]
 name = "ansys-fluent-mcp"
-version = "0.5.dev0"
+version = "0.9.dev0"
 description = "Model Context Protocol (MCP) server for ANSYS Fluent, built on PyFluent."
 readme = "README.md"
 requires-python = ">=3.12,<4"
@@ -37,32 +37,33 @@ classifiers = [
 
 dependencies = [
     "ansys-common-mcp>=0.3.3",
-    "ansys-fluent-core>=0.41.0",
+    "ansys-fluent-core>=0.43.0",
     "httpx>=0.27",
     "pydantic>=2",
+    "ansys-units==0.15",
 ]
 
 [project.optional-dependencies]
 file-probe = ["h5py>=3"]
 tests = [
-    "ansys-common-mcp==0.3.3",
-    "ansys-fluent-core==0.41.0",
+    "ansys-common-mcp==0.3.6",
+    "ansys-fluent-core==0.43.0",
     "httpx==0.28.1",
     "h5py==3.16.0",
-    "pydantic==2.13.4",
+    "pydantic==2.14.1",
     "pytest==9.1.1",
-    "pytest-asyncio==1.4.0",
+    "pytest-asyncio==1.4.1",
     "pytest-cov==7.1.0",
 ]
 doc = [
-    "ansys-common-mcp==0.3.3",
-    "ansys-sphinx-theme[autoapi,changelog]==1.10.0",
+    "ansys-common-mcp==0.3.6",
+    "ansys-sphinx-theme[autoapi,changelog]==1.12.1",
     "httpx==0.28.1",
-    "numpydoc==1.10.0",
-    "pydantic==2.13.4",
-    "sphinx-autodoc-typehints==3.13.2",
+    "numpydoc==1.11.0",
+    "pydantic==2.14.1",
+    "sphinx-autodoc-typehints==3.17.3",
     "sphinx-notfound-page==1.1.0",
-    "sphinx==9.1.0",
+    "sphinx==9.1.1",
     "sphinxcontrib-video==0.4.2",
 ]
 
@@ -77,6 +78,10 @@ ansys-fluent-mcp = "ansys.fluent.mcp.__main__:launcher"
 
 [tool.flit.module]
 name = "ansys.fluent.mcp"
+
+[tool.flit.sdist]
+include = ["scripts/check_api_distribution.py", "scripts/public-api-files.json", "tests/*.py"]
+exclude = ["build/", "dist/", "doc/_build/", "doc/source/api/", "**/__pycache__/"]
 
 [tool.ruff]
 line-length = 100

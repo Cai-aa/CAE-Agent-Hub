@@ -1,4 +1,4 @@
-# Copyright (C) 2025 - 2026 ANSYS, Inc. and/or its affiliates.
+# Copyright (C) 2025 - 2026 Synopsys, Inc. and ANSYS, Inc. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 #
 #
@@ -26,6 +26,7 @@ from ansys.common.mcp import (
 )
 from ansys.common.mcp.context import PyAnsysBaseAppContext
 from ansys.common.mcp.helpers import PersistentPythonSession, logger
+from fastmcp_tasks import TasksExtension
 
 
 @dataclass
@@ -50,6 +51,8 @@ class PyMAPDLAppContext(PyAnsysBaseAppContext):
         Port number for HTTP transport.
     cors_origins : Optional[list[str]]
         List of allowed CORS origins for HTTP transport.
+    python_enabled : bool
+        Whether Python execution tools are enabled for this application context.
     """
 
     mapdl: Any | None = None  # Using Any to avoid type issues with MAPDL variants
@@ -60,6 +63,7 @@ class PyMAPDLAppContext(PyAnsysBaseAppContext):
     http_host: str = "127.0.0.1"
     http_port: int = 8080
     cors_origins: list[str] | None = None
+    python_enabled: bool = True
 
     @property
     def product_instance(self) -> Optional[Any]:
@@ -83,6 +87,14 @@ class PyMAPDLMCP(PyAnsysBaseMCP):
 
     def __init__(self, name: str = "PyMAPDL MCP Server", *args, **kwargs):
         super().__init__(name=name, *args, **kwargs)
+        self.add_extension(TasksExtension())
+        if not self._need_python:
+            self.disable_python()
+
+    def disable_python(self) -> None:
+        """Hide the Python tools and skip the persistent Python session."""
+        self._need_python = False
+        self.disable(tags={"python_execution"})
 
     def create_context(self) -> PyMAPDLAppContext:
         """
@@ -93,21 +105,24 @@ class PyMAPDLMCP(PyAnsysBaseMCP):
         PyMAPDLAppContext
             The application context for managing MAPDL instances.
         """
-        startup_code = "from ansys.mapdl.mcp.python_helper.startup_code import *"
-        python_session = PersistentPythonSession(
-            python_executable=self.python_executable,
-            working_directory=self.working_directory,
-            startup_code=startup_code,
-        )
+        python_enabled = self._need_python
+        python_session = None
+        if python_enabled:
+            startup_code = "from ansys.mapdl.mcp.python_helper.startup_code import *"
+            python_session = PersistentPythonSession(
+                python_executable=self.python_executable,
+                working_directory=self.working_directory,
+                startup_code=startup_code,
+            )
 
         context = PyMAPDLAppContext(
             python_session=python_session,
             command_history=[],
+            python_enabled=python_enabled,
         )
 
         # Populate context from CLI config if available
         cli_cfg = getattr(self, "_cli_config", None)
-
         if cli_cfg is not None:
             context.transport_type = cli_cfg.get("transport_type", context.transport_type)
             context.mapdl_ip = cli_cfg.get("mapdl_ip", context.mapdl_ip)
@@ -222,6 +237,11 @@ def launcher(argv: list[str] | None = None) -> None:
         help="Attempt to connect to MAPDL during MCP startup",
     )
     parser.add_argument(
+        "--disable-python",
+        action="store_true",
+        help="Disable arbitrary Python code, custom plots, and their subprocess",
+    )
+    parser.add_argument(
         "--http-host",
         dest="http_host",
         default="127.0.0.1",
@@ -310,6 +330,8 @@ def launcher(argv: list[str] | None = None) -> None:
         app.disable(tags={"aali"})
     if session.locked_connection:
         app.disable(tags={"locked_connection"})
+    if args.disable_python:
+        app.disable_python()
 
     if args.transport_type == "stdio":
         asyncio.run(app.run_stdio_async())

@@ -9,6 +9,417 @@ This section contains the release notes for PyAEDT-MCP.
 
 .. towncrier release notes start
 
+`0.3.2 <https://github.com/ansys/pyaedt-mcp/releases/tag/v0.3.2>`_ - November 05, 2026
+======================================================================================
+
+.. tab-set::
+
+
+  .. tab-item:: Dependencies
+
+    .. list-table::
+        :header-rows: 0
+        :widths: auto
+
+        * - Bump the pip-deps group with 2 updates
+          - `#156 <https://github.com/ansys/pyaedt-mcp/pull/156>`_, `#164 <https://github.com/ansys/pyaedt-mcp/pull/164>`_
+
+        * - Bump https://github.com/astral-sh/ruff-pre-commit from v0.17.0 to 0.17.1 in the pre-commit group
+          - `#157 <https://github.com/ansys/pyaedt-mcp/pull/157>`_
+
+        * - Bump https://github.com/astral-sh/ruff-pre-commit from v0.17.1 to 0.17.3 in the pre-commit group
+          - `#160 <https://github.com/ansys/pyaedt-mcp/pull/160>`_
+
+        * - Bump the pip-deps group with 3 updates
+          - `#161 <https://github.com/ansys/pyaedt-mcp/pull/161>`_
+
+        * - Bump astral-sh/setup-uv from 10.3.1 to 10.3.2 in the actions group
+          - `#162 <https://github.com/ansys/pyaedt-mcp/pull/162>`_
+
+        * - Bump the actions group with 16 updates
+          - `#165 <https://github.com/ansys/pyaedt-mcp/pull/165>`_
+
+
+  .. tab-item:: Maintenance
+
+    .. list-table::
+        :header-rows: 0
+        :widths: auto
+
+        * - Update CHANGELOG for v0.3.1
+          - `#153 <https://github.com/ansys/pyaedt-mcp/pull/153>`_
+
+
+`0.3.1 <https://github.com/ansys/pyaedt-mcp/releases/tag/v0.3.1>`_ - October 23, 2026
+=====================================================================================
+
+.. tab-set::
+
+
+  .. tab-item:: Dependencies
+
+    .. list-table::
+        :header-rows: 0
+        :widths: auto
+
+        * - Bump https://github.com/astral-sh/ruff-pre-commit from v0.16.10 to 0.17.0 in the pre-commit group
+          - `#149 <https://github.com/ansys/pyaedt-mcp/pull/149>`_
+
+        * - Bump sphinx-autodoc-typehints from 3.13.9 to 3.13.10 in the pip-deps group
+          - `#150 <https://github.com/ansys/pyaedt-mcp/pull/150>`_
+
+        * - Bump the actions group with 18 updates
+          - `#152 <https://github.com/ansys/pyaedt-mcp/pull/152>`_
+
+
+  .. tab-item:: Maintenance
+
+    .. list-table::
+        :header-rows: 0
+        :widths: auto
+
+        * - Update CHANGELOG for v0.3.0
+          - `#148 <https://github.com/ansys/pyaedt-mcp/pull/148>`_
+
+
+`0.3.0 <https://github.com/ansys/pyaedt-mcp/releases/tag/v0.3.0>`_ - October 21, 2026
+=====================================================================================
+
+.. tab-set::
+
+
+  .. tab-item:: Breaking
+
+    .. list-table::
+        :header-rows: 0
+        :widths: auto
+
+
+
+        * - Require Python 3.13 or later and explicitly select the recommended Python 3.13
+              runtime in uvx installation and MCP client configuration examples.
+          - `#140 <https://github.com/ansys/pyaedt-mcp/pull/140>`_
+
+
+  .. tab-item:: Added
+
+    .. list-table::
+        :header-rows: 0
+        :widths: auto
+
+
+
+        * - Tool improvements
+          - `#142 <https://github.com/ansys/pyaedt-mcp/pull/142>`_
+
+
+
+        * - Add local virtual environment selection and validation
+          - `#143 <https://github.com/ansys/pyaedt-mcp/pull/143>`_
+
+
+
+        * - Enhance HTML display functionality
+          - `#144 <https://github.com/ansys/pyaedt-mcp/pull/144>`_
+
+
+  .. tab-item:: Fixed
+
+    .. list-table::
+        :header-rows: 0
+        :widths: auto
+
+
+
+        * - Pyaedt-mcp application
+          - `#134 <https://github.com/ansys/pyaedt-mcp/pull/134>`_
+
+
+
+        * - Properly identify the executable
+          - `#147 <https://github.com/ansys/pyaedt-mcp/pull/147>`_
+
+
+  .. tab-item:: Dependencies
+
+    .. list-table::
+        :header-rows: 0
+        :widths: auto
+
+
+
+        * - Bump https://github.com/astral-sh/ruff-pre-commit from v0.16.8 to 0.16.9 in the pre-commit group
+          - `#135 <https://github.com/ansys/pyaedt-mcp/pull/135>`_
+
+
+
+        * - Bump the pip-deps group with 2 updates
+          - `#136 <https://github.com/ansys/pyaedt-mcp/pull/136>`_, `#137 <https://github.com/ansys/pyaedt-mcp/pull/137>`_
+
+
+
+        * - Bump actions/upload-artifact from 7.0.1 to 7.0.2 in the actions group
+          - `#138 <https://github.com/ansys/pyaedt-mcp/pull/138>`_
+
+
+
+        * - Bump the pre-commit group with 2 updates
+          - `#139 <https://github.com/ansys/pyaedt-mcp/pull/139>`_
+
+
+  .. tab-item:: Maintenance
+
+    .. list-table::
+        :header-rows: 0
+        :widths: auto
+
+
+
+        * - Update CHANGELOG for v0.2.4
+          - `#133 <https://github.com/ansys/pyaedt-mcp/pull/133>`_
+
+
+`0.2.4 <https://github.com/ansys/pyaedt-mcp/releases/tag/v0.2.4>`_ - October 01, 2026
+=====================================================================================
+
+.. tab-set::
+
+
+  .. tab-item:: Fixed
+
+    .. list-table::
+        :header-rows: 0
+        :widths: auto
+
+        * - Fixed desktop app build on release
+          - `#132 <https://github.com/ansys/pyaedt-mcp/pull/132>`_
+
+
+  .. tab-item:: Dependencies
+
+    .. list-table::
+        :header-rows: 0
+        :widths: auto
+
+        * - Bump https://github.com/astral-sh/ruff-pre-commit from v0.16.6 to 0.16.8 in the pre-commit group
+          - `#129 <https://github.com/ansys/pyaedt-mcp/pull/129>`_
+
+        * - Bump sphinx-autodoc-typehints from 3.13.6 to 3.13.7 in the pip-deps group
+          - `#130 <https://github.com/ansys/pyaedt-mcp/pull/130>`_
+
+        * - Bump astral-sh/setup-uv from 10.1.0 to 10.2.0 in the actions group
+          - `#131 <https://github.com/ansys/pyaedt-mcp/pull/131>`_
+
+
+  .. tab-item:: Maintenance
+
+    .. list-table::
+        :header-rows: 0
+        :widths: auto
+
+        * - Update CHANGELOG for v0.2.3
+          - `#128 <https://github.com/ansys/pyaedt-mcp/pull/128>`_
+
+
+`0.2.3 <https://github.com/ansys/pyaedt-mcp/releases/tag/v0.2.3>`_ - September 25, 2026
+=======================================================================================
+
+.. tab-set::
+
+
+  .. tab-item:: Added
+
+    .. list-table::
+        :header-rows: 0
+        :widths: auto
+
+        * - Binding to localhost and security enhancements
+          - `#127 <https://github.com/ansys/pyaedt-mcp/pull/127>`_
+
+
+  .. tab-item:: Maintenance
+
+    .. list-table::
+        :header-rows: 0
+        :widths: auto
+
+        * - Update CHANGELOG for v0.2.2
+          - `#126 <https://github.com/ansys/pyaedt-mcp/pull/126>`_
+
+
+`0.2.2 <https://github.com/ansys/pyaedt-mcp/releases/tag/v0.2.2>`_ - September 25, 2026
+=======================================================================================
+
+.. tab-set::
+
+
+  .. tab-item:: Added
+
+    .. list-table::
+        :header-rows: 0
+        :widths: auto
+
+        * - Add wheelhouse offline installation support
+          - `#124 <https://github.com/ansys/pyaedt-mcp/pull/124>`_
+
+
+  .. tab-item:: Documentation
+
+    .. list-table::
+        :header-rows: 0
+        :widths: auto
+
+        * - Update \`\`CONTRIBUTORS.md\`\` with the latest contributors
+          - `#115 <https://github.com/ansys/pyaedt-mcp/pull/115>`_
+
+        * - Added git to the instructions
+          - `#123 <https://github.com/ansys/pyaedt-mcp/pull/123>`_
+
+
+  .. tab-item:: Dependencies
+
+    .. list-table::
+        :header-rows: 0
+        :widths: auto
+
+        * - Bump https://github.com/astral-sh/ruff-pre-commit from v0.16.4 to 0.16.5 in the pre-commit group
+          - `#110 <https://github.com/ansys/pyaedt-mcp/pull/110>`_
+
+        * - Bump the pip-deps group with 3 updates
+          - `#111 <https://github.com/ansys/pyaedt-mcp/pull/111>`_
+
+        * - Bump the actions group with 17 updates
+          - `#112 <https://github.com/ansys/pyaedt-mcp/pull/112>`_
+
+        * - Bump https://github.com/astral-sh/ruff-pre-commit from v0.16.5 to 0.16.6 in the pre-commit group
+          - `#117 <https://github.com/ansys/pyaedt-mcp/pull/117>`_
+
+        * - Bump the pip-deps group across 1 directory with 3 updates
+          - `#121 <https://github.com/ansys/pyaedt-mcp/pull/121>`_
+
+        * - Bump astral-sh/setup-uv from 10.0.1 to 10.1.0 in the actions group
+          - `#122 <https://github.com/ansys/pyaedt-mcp/pull/122>`_
+
+
+  .. tab-item:: Maintenance
+
+    .. list-table::
+        :header-rows: 0
+        :widths: auto
+
+        * - Update CHANGELOG for v0.2.1
+          - `#113 <https://github.com/ansys/pyaedt-mcp/pull/113>`_
+
+
+`0.2.1 <https://github.com/ansys/pyaedt-mcp/releases/tag/v0.2.1>`_ - September 10, 2026
+=======================================================================================
+
+.. tab-set::
+
+
+  .. tab-item:: Added
+
+    .. list-table::
+        :header-rows: 0
+        :widths: auto
+
+        * - Add semaphore to UI
+          - `#108 <https://github.com/ansys/pyaedt-mcp/pull/108>`_
+
+
+  .. tab-item:: Maintenance
+
+    .. list-table::
+        :header-rows: 0
+        :widths: auto
+
+        * - Update CHANGELOG for v0.2.0
+          - `#107 <https://github.com/ansys/pyaedt-mcp/pull/107>`_
+
+
+`0.2.0 <https://github.com/ansys/pyaedt-mcp/releases/tag/v0.2.0>`_ - September 08, 2026
+=======================================================================================
+
+.. tab-set::
+
+
+  .. tab-item:: Added
+
+    .. list-table::
+        :header-rows: 0
+        :widths: auto
+
+        * - Added desktop manager
+          - `#89 <https://github.com/ansys/pyaedt-mcp/pull/89>`_
+
+        * - Added validation check
+          - `#91 <https://github.com/ansys/pyaedt-mcp/pull/91>`_
+
+        * - Add desktop app logs to the tool
+          - `#98 <https://github.com/ansys/pyaedt-mcp/pull/98>`_
+
+
+  .. tab-item:: Fixed
+
+    .. list-table::
+        :header-rows: 0
+        :widths: auto
+
+        * - Improved screenshot tool
+          - `#88 <https://github.com/ansys/pyaedt-mcp/pull/88>`_
+
+
+  .. tab-item:: Documentation
+
+    .. list-table::
+        :header-rows: 0
+        :widths: auto
+
+        * - Improved docs
+          - `#96 <https://github.com/ansys/pyaedt-mcp/pull/96>`_
+
+
+  .. tab-item:: Dependencies
+
+    .. list-table::
+        :header-rows: 0
+        :widths: auto
+
+        * - Bump the pre-commit group with 2 updates
+          - `#92 <https://github.com/ansys/pyaedt-mcp/pull/92>`_
+
+        * - Bump the pip-deps group with 2 updates
+          - `#93 <https://github.com/ansys/pyaedt-mcp/pull/93>`_
+
+        * - Bump astral-sh/setup-uv from 10.0.0 to 10.0.1 in the actions group
+          - `#94 <https://github.com/ansys/pyaedt-mcp/pull/94>`_
+
+        * - Bump sphinx-autodoc-typehints from 3.13.2 to 3.13.4 in the pip-deps group
+          - `#101 <https://github.com/ansys/pyaedt-mcp/pull/101>`_
+
+        * - Bump https://github.com/astral-sh/ruff-pre-commit from v0.16.3 to 0.16.4 in the pre-commit group
+          - `#102 <https://github.com/ansys/pyaedt-mcp/pull/102>`_
+
+        * - Bump the actions group with 15 updates
+          - `#103 <https://github.com/ansys/pyaedt-mcp/pull/103>`_
+
+
+  .. tab-item:: Maintenance
+
+    .. list-table::
+        :header-rows: 0
+        :widths: auto
+
+        * - Update CHANGELOG for v0.1.4
+          - `#86 <https://github.com/ansys/pyaedt-mcp/pull/86>`_
+
+        * - Improvements and separate workflows
+          - `#105 <https://github.com/ansys/pyaedt-mcp/pull/105>`_
+
+        * - Skip tests if only docs were modified
+          - `#106 <https://github.com/ansys/pyaedt-mcp/pull/106>`_
+
+
 `0.1.4 <https://github.com/ansys/pyaedt-mcp/releases/tag/v0.1.4>`_ - August 20, 2026
 ====================================================================================
 
