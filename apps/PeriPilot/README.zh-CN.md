@@ -2,7 +2,7 @@
 
 <p align="center"><a href="README.md">English</a> · <strong>简体中文</strong></p>
 
-**仅限非商业用途。** 本应用沿用仓库[根许可证](../../LICENSE)（*CAE Agent Hub Non-Commercial License 1.0*）。
+本应用沿用仓库的 [MIT 许可证](../../LICENSE)；独立许可组件仍适用各自条款。
 
 PeriPilot 是一套端到端的 **Peridigm 近场动力学仿真智能体应用**，由确定性 Python 内核（`backend/`）与 Electron + React + Three.js 桌面端工作台（`desktop/`）组成。
 
