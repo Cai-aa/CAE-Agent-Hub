@@ -2,7 +2,7 @@
 
 <p align="center"><strong>English</strong> · <a href="README.zh-CN.md">简体中文</a></p>
 
-**Non-commercial use only.** Covered by the repository [root license](../../LICENSE) (*CAE Agent Hub Non-Commercial License 1.0*).
+Covered by the repository [MIT License](../../LICENSE). Separately licensed components retain their own terms.
 
 PeriPilot is an end-to-end **Peridigm peridynamics simulation agent** consisting of a deterministic Python kernel (`backend/`) and an Electron + React + Three.js desktop workbench (`desktop/`).
 
