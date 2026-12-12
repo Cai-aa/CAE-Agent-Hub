@@ -19,8 +19,7 @@
 Holds a persistent ``ansys.fluent.core.Solver`` session. All live-context
 work delegates to :mod:`ansys.fluent.mcp.common.introspection` so the logic is
 *generic* and *caller-driven*. There is no hardcoded list of named-object
-collections. This matches the behavior of the legacy
-``/fluent_get_targeted_context`` endpoint in ``aali-flowkit-python``.
+collections.
 
 PyFluent is an optional dependency. Install with this command::
 
@@ -41,8 +40,9 @@ import logging
 import os
 from pathlib import Path
 import tempfile
+import threading
 import traceback
-from typing import Any, Mapping, Optional, cast
+from typing import Any, Callable, Optional, cast
 
 from ansys.fluent.mcp.common.backend import Backend
 from ansys.fluent.mcp.common.errors import (
@@ -55,16 +55,17 @@ from ansys.fluent.mcp.common.models import ConnectResult, RunCodeResult
 from ansys.fluent.mcp.common.validation import (
     _ALLOWED_BUILTINS,
     _ALLOWED_IMPORTS,
+    _FORBIDDEN_ATTRIBUTES,
+    _SAFE_DUNDER_READS,
+    sandbox_alternatives_hint,
     validate_python_source,
 )
 from ansys.fluent.mcp.solve.backends.introspection import (
-    collect_global_state,
-    collect_targeted_context,
-    discover_named_objects_via_scheme,
     discover_named_objects_via_walk,
     resolve_path,
+    shared_active_checks,
+    subtree_attrs,
 )
-from ansys.fluent.mcp.solve.lib import intent_guard as _intent_guard
 
 # ---------------------------------------------------------------------------
 # Settings-path extraction helpers (used by validate_code)
@@ -427,16 +428,86 @@ def _scan_reflection_writes(code: str) -> list[str]:
     return flagged
 
 
+def _is_forbidden_attribute_name(name: Any) -> bool:
+    """Return ``True`` when ``name`` is a dunder or live-module escape name.
+
+    Mirrors the AST validator's dunder/``_FORBIDDEN_ATTRIBUTES`` blocklist,
+    but operates on a concrete string at call time. Unlike the AST check
+    (which only sees string *literals*), this catches names assembled at
+    runtime via concatenation, slicing, ``chr()`` joins, etc. -- e.g.
+    ``getattr(dataclasses, "s" + "ys")`` or ``getattr(type(1), "__" +
+    "mro" + "__")`` walking to ``object.__subclasses__()``.
+    """
+    if not isinstance(name, str):
+        return False
+    if name in _FORBIDDEN_ATTRIBUTES:
+        return True
+    return name.startswith("__") and name.endswith("__") and name not in _SAFE_DUNDER_READS
+
+
+def _make_guarded_reflection_builtins() -> dict[str, Any]:
+    """Return runtime-guarded ``getattr``/``setattr``/``hasattr``/``delattr``.
+
+    A dynamically-built attribute-name string defeats the AST validator's
+    literal-only checks entirely, so the authoritative name check has to
+    happen here, where the name is always a concrete string regardless of
+    how it was constructed.
+
+    Returns
+    -------
+    dict[str, Any]
+        Mapping of builtin name to guarded replacement.
+    """
+    import builtins as _b
+
+    real_getattr, real_setattr, real_hasattr, real_delattr = (
+        _b.getattr,
+        _b.setattr,
+        _b.hasattr,
+        _b.delattr,
+    )
+
+    def _safe_getattr(obj: Any, name: Any, *default: Any) -> Any:
+        if _is_forbidden_attribute_name(name):
+            raise AttributeError(f"access to {name!r} is not permitted in sandboxed run_code")
+        return real_getattr(obj, name, *default)
+
+    def _safe_setattr(obj: Any, name: Any, value: Any) -> None:
+        if _is_forbidden_attribute_name(name):
+            raise AttributeError(f"access to {name!r} is not permitted in sandboxed run_code")
+        real_setattr(obj, name, value)
+
+    def _safe_hasattr(obj: Any, name: Any) -> bool:
+        if _is_forbidden_attribute_name(name):
+            return False
+        return real_hasattr(obj, name)
+
+    def _safe_delattr(obj: Any, name: Any) -> None:
+        if _is_forbidden_attribute_name(name):
+            raise AttributeError(f"access to {name!r} is not permitted in sandboxed run_code")
+        real_delattr(obj, name)
+
+    return {
+        "getattr": _safe_getattr,
+        "setattr": _safe_setattr,
+        "hasattr": _safe_hasattr,
+        "delattr": _safe_delattr,
+    }
+
+
 def _build_safe_builtins() -> dict[str, Any]:
     """Construct a restricted ``__builtins__`` mapping for ``exec``.
 
     Only the names listed in :data:`ansys.fluent.mcp.common.validation._ALLOWED_BUILTINS`
     are exposed, plus a guarded ``__import__`` that enforces
-    :data:`ansys.fluent.mcp.common.validation._ALLOWED_IMPORTS`. Notably
-    absent: ``eval``, ``exec``, ``compile``, ``open``, ``input``,
-    ``exit``, ``quit``, ``globals``, ``locals``, ``vars``. This is a
-    defense-in-depth layer behind the AST validator — even a validator
-    bypass cannot reach these names via the runtime ``builtins`` module.
+    :data:`ansys.fluent.mcp.common.validation._ALLOWED_IMPORTS` and guarded
+    ``getattr``/``setattr``/``hasattr``/``delattr`` that enforce the same
+    attribute-name blocklist the AST validator uses, but at runtime (see
+    :func:`_make_guarded_reflection_builtins`). Notably absent: ``eval``,
+    ``exec``, ``compile``, ``open``, ``input``, ``exit``, ``quit``,
+    ``globals``, ``locals``, ``vars``. This is a defense-in-depth layer
+    behind the AST validator — even a validator bypass cannot reach these
+    names via the runtime ``builtins`` module.
 
     Returns
     -------
@@ -452,6 +523,7 @@ def _build_safe_builtins() -> dict[str, Any]:
     # Provide a guarded __import__ so snippets that the AST validator
     # accepted (e.g. ``import math``) actually run.
     safe["__import__"] = _make_safe_import()
+    safe.update(_make_guarded_reflection_builtins())
     return safe
 
 
@@ -888,12 +960,41 @@ class PyFluentBackend(Backend):
         self.label = label
         self.endpoint: Optional[str] = None
         self._solver: Any = None
+        self._retired_solvers: list[Any] = []
+        self._cleanup_connections: dict[int, Any] = {}
+        # Adopted sessions by id, mapped to the owner's optional release callback.
+        self._borrowed: dict[int, Optional[Callable[[Any], None]]] = {}
         self._mode: Optional[str] = None  # "launch" | "attach"
+        self._owns_process = False
         self._session_kind = "solver_session"
         # Single-flight lock around every solver-touching coroutine. The
         # PyFluent gRPC channel is not safe under concurrent access from
         # the same process; serialize to avoid interleaved RPCs.
         self._lock = asyncio.Lock()
+        self._thread_lock = threading.RLock()
+        # Reserve the slot across the worker's completion and async publication.
+        self._connecting = False
+        self._shutdown = False
+
+    async def _run_thread(self, function, *args, **kwargs):
+        from ansys.fluent.mcp.solve.backends.session_lifecycle import run_locked
+
+        return await run_locked(self, function, *args, **kwargs)
+
+    def prepare_execution_tree(self, tree, solver, namespace):
+        """Return the validated ``run_code`` tree to execute.
+
+        Extension point: an embedding may return a rewritten tree, or a
+        :class:`RunCodeResult` to refuse execution. Runs on the solver thread.
+        """
+        return tree
+
+    def validate_write_target(self, path, value):
+        """Return an error mapping to reject a ``dry_run_write`` target, else ``None``.
+
+        Extension point: native settings checks still run when this returns ``None``.
+        """
+        return None
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -1050,7 +1151,6 @@ class PyFluentBackend(Backend):
                 The function completes through its side effects.
             """
             if server_info_file or (ip and port):
-                self._mode = "attach"
                 kwargs: dict[str, Any] = {}
                 if server_info_file:
                     kwargs["server_info_file_name"] = server_info_file
@@ -1061,7 +1161,6 @@ class PyFluentBackend(Backend):
                 if password:
                     kwargs["password"] = password
                 return connect_to_fluent(**kwargs)
-            self._mode = "launch"
             # Always start the PyFluent transcript stream. Several
             # core features depend on it:
             #
@@ -1113,15 +1212,64 @@ class PyFluentBackend(Backend):
 
         try:
             async with self._lock:
-                connect_task = asyncio.create_task(asyncio.to_thread(_do_connect))
+                with self._thread_lock:
+                    if self._retired_solvers:
+                        return ConnectResult(
+                            status="error",
+                            error_code="session_cleanup_required",
+                            backend_kind=self.kind,
+                            message=(
+                                "Disconnect to clean up the previous session before reconnecting."
+                            ),
+                        )
+                    if self._solver is not None:
+                        return ConnectResult(
+                            status="error",
+                            error_code="already_connected",
+                            backend_kind=self.kind,
+                            endpoint=self.endpoint,
+                            message=(
+                                "Disconnect the current Fluent session before connecting again."
+                            ),
+                        )
+                    self._connecting = True
                 try:
-                    self._solver = await asyncio.shield(connect_task)
-                    self._session_kind = session_kind
-                except asyncio.CancelledError:
-                    self._solver = await connect_task
-                    self._session_kind = session_kind
-                    self.close_sync()
-                    raise
+                    connect_task = asyncio.create_task(self._run_thread(_do_connect))
+                    try:
+                        solver = await asyncio.shield(connect_task)
+                        from ansys.fluent.mcp.solve.backends.session_lifecycle import (
+                            session_endpoint,
+                        )
+
+                        with self._thread_lock:
+                            self._solver = solver
+                            self._mode = "attach" if server_info_file or (ip and port) else "launch"
+                            self._owns_process = (
+                                self._mode == "launch"
+                                and effective.get("cleanup_on_exit") is not False
+                            )
+                            self.endpoint = session_endpoint(solver)
+                            if self._shutdown:
+                                self.close_sync()
+                                raise NotConnectedError(
+                                    "The backend shut down while Fluent was connecting."
+                                )
+                            self._session_kind = session_kind
+                    except asyncio.CancelledError as cancellation:
+                        from ansys.fluent.mcp.solve.backends.session_lifecycle import (
+                            wait_for_completion,
+                        )
+
+                        solver = await wait_for_completion(connect_task)
+                        with self._thread_lock:
+                            self._solver = solver
+                            self._session_kind = session_kind
+                        close_task = asyncio.create_task(asyncio.to_thread(self._close_solver_sync))
+                        await wait_for_completion(close_task)
+                        raise cancellation
+                finally:
+                    with self._thread_lock:
+                        self._connecting = False
         except Exception as exc:  # boundary
             logger.exception("PyFluent connect failed")
             return ConnectResult(
@@ -1176,31 +1324,15 @@ class PyFluentBackend(Backend):
         """
         async with self._lock:
             solver = self._solver
-            if solver is None:
+            if solver is None and not self._retired_solvers:
                 return
             prev_endpoint = self.endpoint
-            self._solver = None
-            self.endpoint = None
-            self._session_kind = "solver_session"
             self.invalidate_cache()
-
-            def _do_close() -> None:
-                """Execute the close helper.
-
-                Returns
-                -------
-                None
-                    The function completes through its side effects.
-                """
-                try:
-                    if hasattr(solver, "exit"):
-                        solver.exit()
-                    elif hasattr(solver, "close"):
-                        solver.close()
-                except Exception:
-                    logger.exception("Error closing PyFluent session")
-
-            await asyncio.to_thread(_do_close)
+            await self._run_thread(self._close_solver_sync)
+            if self._retired_solvers:
+                raise BackendUnavailableError(
+                    "Fluent cleanup failed; disconnect must succeed before reconnecting."
+                )
         try:
             from ansys.fluent.mcp.common.activity_logging import SESSION_LOGGER
 
@@ -1219,7 +1351,16 @@ class PyFluentBackend(Backend):
         bool
             Boolean result of the operation.
         """
-        return self._solver is not None
+        solver = self._solver
+        if solver is None or self._shutdown:
+            return False
+        try:
+            healthy = getattr(solver, "is_active", None)
+            if callable(healthy):
+                healthy = healthy()
+            return healthy if type(healthy) is bool else False
+        except Exception:
+            return False
 
     def close_sync(self) -> None:
         """Close backend resources from synchronous code.
@@ -1229,21 +1370,20 @@ class PyFluentBackend(Backend):
         None
             The function completes through its side effects.
         """
-        if self._solver is None:
-            return
+        self._shutdown = True
+        with self._thread_lock:
+            self._close_solver_sync()
+
+    def _close_solver_sync(self) -> None:
+        from ansys.fluent.mcp.solve.backends.session_lifecycle import cleanup_sessions
+
         solver = self._solver
         # Clear refs first so subsequent calls hit NotConnectedError even if
         # the underlying ``.exit()`` raises mid-shutdown.
         self._solver = None
         self.endpoint = None
         self._session_kind = "solver_session"
-        try:
-            if hasattr(solver, "exit"):
-                solver.exit()
-            elif hasattr(solver, "close"):
-                solver.close()
-        except Exception:  # best-effort sync close
-            logger.exception("Error closing PyFluent session in close_sync()")
+        cleanup_sessions(self, solver)
 
     # ------------------------------------------------------------------
     # Helpers
@@ -1272,6 +1412,135 @@ class PyFluentBackend(Backend):
         solver = self._require()
         return getattr(solver, "settings", solver)
 
+    @property
+    def session_kind(self) -> str:
+        """Return the PyFluent session kind backing this backend."""
+        return self._session_kind
+
+    def require_solver(self) -> Any:
+        """Return the live PyFluent session or raise :class:`NotConnectedError`."""
+        return self._require()
+
+    def settings_root(self) -> Any:
+        """Return the live settings root."""
+        return self._settings_root()
+
+    async def run_exclusive(self, function, *args, **kwargs):
+        """Run blocking ``function`` on a worker thread under the session lock.
+
+        Extensions must route every live-session call through this method because
+        the PyFluent gRPC channel is not safe under concurrent access.
+        """
+        async with self._lock:
+            return await self._run_thread(function, *args, **kwargs)
+
+    async def solver_scratch_path(self, suffix: str = "") -> str:
+        """Return a new, empty file path that the connected solver can write to.
+
+        The file lives where Fluent runs. A session object that runs Fluent on
+        another machine provides ``solver_scratch_path(suffix)`` itself;
+        otherwise this machine's temporary directory is used.
+        """
+        make = getattr(self._solver, "solver_scratch_path", None)
+        if callable(make):
+            return str(await self.run_exclusive(make, suffix))
+        handle, path = tempfile.mkstemp(suffix=suffix)
+        os.close(handle)
+        return path
+
+    async def read_solver_file(self, path: str) -> bytes:
+        """Return the bytes of a solver-written scratch file and delete it.
+
+        Pair with :meth:`solver_scratch_path`. A missing file reads as empty.
+        """
+        read = getattr(self._solver, "read_solver_file", None)
+        if callable(read):
+            return bytes(await self.run_exclusive(read, path))
+        target = Path(path)
+        try:
+            return target.read_bytes() if target.exists() else b""
+        finally:
+            target.unlink(missing_ok=True)
+
+    async def _read_locked(self, function):
+        """Run a read-only ``function`` under the session lock, sharing ``active?`` checks.
+
+        See :func:`introspection.shared_active_checks`; never use for code that
+        changes settings.
+        """
+
+        def read():
+            with shared_active_checks():
+                return function()
+
+        async with self._lock:
+            return await self._run_thread(read)
+
+    def _introspect(self, name: str, *args: Any, **kwargs: Any) -> Any:
+        """Call introspection helper ``name`` on the live settings root.
+
+        A session object for a solver on another machine may provide
+        ``introspect(name, *args, **kwargs)`` to run the read-only helper next
+        to the solver in one round trip; it raises ``NotImplementedError`` when
+        it cannot, and the helper then runs here. Runs on the solver thread.
+        """
+        from ansys.fluent.mcp.solve.backends import introspection
+
+        remote = getattr(self._require(), "introspect", None)
+        if callable(remote):
+            try:
+                return remote(name, *args, **kwargs)
+            except NotImplementedError:
+                pass
+        return getattr(introspection, name)(self._settings_root(), *args, **kwargs)
+
+    def adopt_session(
+        self,
+        solver: Any,
+        *,
+        endpoint: str,
+        release: Optional[Callable[[Any], None]] = None,
+    ) -> None:
+        """Attach a PyFluent session the caller owns.
+
+        The backend never exits an adopted session. When it lets go of the
+        session (disconnect, shutdown or a dead channel) it calls ``release``
+        with the session, if given, so the owner decides how to close it.
+
+        Raises
+        ------
+        BackendUnavailableError
+            If a connection is in progress or this backend still holds a session.
+        """
+        with self._thread_lock:
+            if self._shutdown:
+                raise NotConnectedError("The Fluent backend has been shut down.")
+            if self._connecting:
+                raise BackendUnavailableError(
+                    "A Fluent connection is in progress; wait for it to finish before adopting."
+                )
+            if self._solver is not None:
+                raise BackendUnavailableError(
+                    "This backend already holds a Fluent session; disconnect it or call "
+                    "mark_disconnected() before adopting another."
+                )
+            self._borrowed[id(solver)] = release
+            self._solver = solver
+            self._mode = "attach"
+            self.endpoint = endpoint
+        self.invalidate_live_caches()
+        self.invalidate_mesh_cache()
+
+    def mark_disconnected(self) -> None:
+        """Stop using the current session, retaining it for cleanup, and invalidate caches."""
+        self._mark_solver_disconnected()
+
+    def api_retriever(self):
+        """Return the API retriever; extension point for application augmentation."""
+        from ansys.fluent.mcp.solve.catalog.retriever import get_api_retriever_for_session
+
+        return get_api_retriever_for_session(self._session_kind)
+
     async def find_api(
         self,
         query: str,
@@ -1298,11 +1567,9 @@ class PyFluentBackend(Backend):
         list[dict[str, Any]]
             Collection containing ranked API hits.
         """
-        from ansys.fluent.mcp.solve.catalog.retriever import get_api_retriever_for_session
-
-        retriever = get_api_retriever_for_session(self._session_kind)
+        retriever = self.api_retriever()
         hits = await retriever.retrieve(query, top_k=top_k, kinds=kinds, under=under)
-        if not hits:
+        if not hits and not getattr(retriever, "available", True):
             raise BackendUnavailableError(
                 "No API retriever returned results. "
                 "Install pyfluent and ensure the lexical API index is available."
@@ -1310,59 +1577,11 @@ class PyFluentBackend(Backend):
         return [h.to_tool_dict() for h in hits]
 
     # ------------------------------------------------------------------
-    # Intent-guard probes (best-effort, never raise into the guard)
+    # Session health and cleanup
     # ------------------------------------------------------------------
 
-    def _probe_live_named_for_guard(self) -> dict[str, list[str]]:
-        """Return a small subset of live NamedObject keys the guard needs.
-
-        Only ``setup.named_expressions`` is probed today (the
-        named-expression forward-reference signature). Returns an empty
-        mapping on any failure so the guard degrades to syntactic checks.
-
-        Returns
-        -------
-        dict[str, list[str]]
-            Mapping containing the operation result.
-        """
-        if getattr(self, "_solver", None) is None:
-            return {}
-        out: dict[str, list[str]] = {}
-        try:
-            ne = self._settings_root().setup.named_expressions
-            getter = getattr(ne, "get_object_names", None)
-            if callable(getter):
-                out["setup.named_expressions"] = [str(n) for n in getter()]
-        except Exception:  # guard probes are best-effort
-            return {}
-        return out
-
-    def _probe_iterating_for_guard(self) -> bool:
-        """Best-effort 'is the solver iterating?' check for the guard.
-
-        Returns ``False`` on any failure — the guard signature that
-        relies on this is opt-in and false-negative-safe (we miss a
-        warning, not allow an invalid write).
-
-        Returns
-        -------
-        bool
-            Boolean result produced by the function.
-        """
-        solver = getattr(self, "_solver", None)
-        if solver is None:
-            return False
-        try:
-            scheme = getattr(solver, "scheme", None)
-            if scheme is None:
-                return False
-            raw = scheme.eval("(%cx-is-solution-iterating)")
-            return bool(raw)
-        except Exception:
-            return False
-
     def _mark_solver_disconnected(self) -> None:
-        """Drop the cached solver handle and live caches.
+        """Retire a dead solver handle for cleanup and invalidate live caches.
 
         Called from :meth:`run_code` when the underlying gRPC channel
         is detected as dead. Subsequent ``session_status`` /
@@ -1374,6 +1593,10 @@ class PyFluentBackend(Backend):
         None
             The function completes through its side effects.
         """
+        if self._solver is not None and not any(
+            self._solver is old for old in self._retired_solvers
+        ):
+            self._retired_solvers.append(self._solver)
         self._solver = None
         self.endpoint = None
         try:
@@ -1386,14 +1609,20 @@ class PyFluentBackend(Backend):
     # Live model context (generic — no hardcoded paths)
     # ------------------------------------------------------------------
 
+    def discover_named_objects(self, solver: Any) -> Optional[dict[str, list[str]]]:
+        """Return a named-object inventory, or ``None`` to walk the settings tree.
+
+        Extension point for embeddings with a faster discovery source.
+        """
+        return None
+
     async def list_named_objects(self) -> dict[str, Any]:
         """Discover every named-object collection.
 
         Strategy:
 
-        1. Try the Scheme ``api-get-named-object-names`` (one call,
-           covers every collection Fluent knows about).
-        2. Fall back to a generic depth-limited tree walk.
+        Use an injected discovery hook when available, otherwise walk the
+        public settings tree with bounded depth and result size.
 
         No hardcoded path list.
 
@@ -1421,16 +1650,15 @@ class PyFluentBackend(Backend):
                 Mapping containing the operation result.
             """
             solver = self._require()
-            via_scheme = discover_named_objects_via_scheme(solver)
-            if via_scheme is not None:
-                return via_scheme
+            discovered = self.discover_named_objects(solver)
+            if discovered is not None:
+                return discovered
             return discover_named_objects_via_walk(self._settings_root())
 
         from ansys.fluent.mcp.common.timings import get_collector as _get_timings
 
         with _get_timings().time("backend", "list_named_objects"):
-            async with self._lock:
-                result = await asyncio.to_thread(_do)
+            result = await self._read_locked(_do)
         self._cache_put("named_objects", result)
         return result
 
@@ -1489,8 +1717,7 @@ class PyFluentBackend(Backend):
         from ansys.fluent.mcp.common.timings import get_collector as _get_timings
 
         with _get_timings().time("backend", "get_named_object_names"):
-            async with self._lock:
-                return await asyncio.to_thread(_do)
+            return await self._read_locked(_do)
 
     async def get_state(self, paths: list[str] | None = None) -> dict[str, Any]:
         """Return the state.
@@ -1520,13 +1747,12 @@ class PyFluentBackend(Backend):
             dict[str, Any]
                 Mapping containing the operation result.
             """
-            return collect_global_state(self._settings_root(), paths=paths)
+            return self._introspect("collect_global_state", paths=paths)
 
         from ansys.fluent.mcp.common.timings import get_collector as _get_timings
 
         with _get_timings().time("backend", "get_state"):
-            async with self._lock:
-                return await asyncio.to_thread(_do)
+            return await self._read_locked(_do)
 
     async def get_active_status(self, paths: list[str]) -> dict[str, bool]:
         """Return the active status.
@@ -1551,40 +1777,11 @@ class PyFluentBackend(Backend):
         _timings = _get_timings()
 
         def _do() -> dict[str, bool]:
-            """Execute the nested helper for the enclosing operation.
-
-            Returns
-            -------
-            dict[str, bool]
-                Mapping containing the operation result.
-            """
-            root = self._settings_root()
-            out: dict[str, bool] = {}
-            for path in paths:
-                try:
-                    node = resolve_path(root, path)
-                except Exception:  # broaden: bracket-subscript paths
-                    # ``solution.controls.under_relaxation["pressure"]``
-                    # can raise non-(AttributeError/KeyError/TypeError)
-                    # after a case reload (settings tree rebuilt with a
-                    # different schema for the new pv-coupling). Treat
-                    # every resolve failure as "not active" so the
-                    # caller still gets a complete status map.
-                    out[path] = False
-                    continue
-                fn = getattr(node, "is_active", None)
-                if callable(fn):
-                    try:
-                        out[path] = bool(fn())
-                    except Exception:
-                        out[path] = False
-                else:
-                    out[path] = True
-            return out
+            """Return the active status of each path."""
+            return self._introspect("collect_active_status", list(paths))
 
         with _timings.time("backend", "get_active_status"):
-            async with self._lock:
-                return await asyncio.to_thread(_do)
+            return await self._read_locked(_do)
 
     async def get_allowed_values(self, paths: list[str]) -> dict[str, list[Any]]:
         """Return the allowed values.
@@ -1606,38 +1803,11 @@ class PyFluentBackend(Backend):
         _timings = _get_timings()
 
         def _do() -> dict[str, list[Any]]:
-            """Execute the nested helper for the enclosing operation.
-
-            Returns
-            -------
-            dict[str, list[Any]]
-                Mapping containing the operation result.
-            """
-            root = self._settings_root()
-            out: dict[str, list[Any]] = {}
-            for path in paths:
-                try:
-                    node = resolve_path(root, path)
-                except (AttributeError, KeyError, TypeError):
-                    out[path] = []
-                    continue
-                values: list[Any] = []
-                for accessor in ("allowed_values", "get_allowed_values"):
-                    fn = getattr(node, accessor, None)
-                    if callable(fn):
-                        try:
-                            values = list(fn())
-                            break
-                        except Exception as exc:
-                            logger.debug(
-                                "allowed_values() failed for %s: %s", path, exc, exc_info=True
-                            )
-                out[path] = values
-            return out
+            """Return the allowed values of each path."""
+            return self._introspect("collect_allowed_values", list(paths))
 
         with _timings.time("backend", "get_allowed_values"):
-            async with self._lock:
-                return await asyncio.to_thread(_do)
+            return await self._read_locked(_do)
 
     async def get_node_attrs(
         self,
@@ -1718,8 +1888,7 @@ class PyFluentBackend(Backend):
             return out
 
         with _timings.time("backend", "get_node_attrs"):
-            async with self._lock:
-                return await asyncio.to_thread(_do)
+            return await self._read_locked(_do)
 
     async def get_node_attrs_bulk(
         self,
@@ -1788,8 +1957,7 @@ class PyFluentBackend(Backend):
             return out
 
         with _timings.time("backend", "get_node_attrs_bulk"):
-            async with self._lock:
-                return await asyncio.to_thread(_do)
+            return await self._read_locked(_do)
 
     async def probe_path(self, paths: list[str]) -> dict[str, dict[str, Any]]:
         """Cheap pre-flight: ``{path: {exists, is_active, is_user_creatable, kind}}``.
@@ -1822,62 +1990,11 @@ class PyFluentBackend(Backend):
         _timings = _get_timings()
 
         def _do() -> dict[str, dict[str, Any]]:
-            """Execute the nested helper for the enclosing operation.
-
-            Returns
-            -------
-            dict[str, dict[str, Any]]
-                Mapping containing the operation result.
-            """
-            root = self._settings_root()
-            out: dict[str, dict[str, Any]] = {}
-            for path in paths:
-                try:
-                    node = resolve_path(root, path)
-                except (AttributeError, KeyError, TypeError):
-                    out[path] = {"exists": False, "kind": "missing"}
-                    continue
-                # Default conservative facts.
-                rec: dict[str, Any] = {
-                    "exists": True,
-                    "is_active": True,
-                    "is_user_creatable": False,
-                    "kind": "leaf",
-                }
-                # Kind sniff — cheap class/attr probes only.
-                arg_names = getattr(node, "argument_names", None)
-                if arg_names is not None and callable(node):
-                    rec["kind"] = "query" if "query" in type(node).__name__.lower() else "command"
-                elif getattr(node, "child_object_type", None) is not None:
-                    rec["kind"] = "named_object"
-                elif hasattr(node, "child_names") and getattr(node, "child_names", None):
-                    rec["kind"] = "group"
-                # Single batched attr fetch.
-                fn = getattr(node, "get_attrs", None)
-                if callable(fn):
-                    try:
-                        raw = fn(["active?", "user-creatable?"]) or {}
-                    except Exception:
-                        raw = {}
-                    if isinstance(raw, dict):
-                        if "active?" in raw:
-                            rec["is_active"] = bool(raw["active?"])
-                        if "user-creatable?" in raw:
-                            rec["is_user_creatable"] = bool(raw["user-creatable?"])
-                else:
-                    # Fallback to the legacy is_active() accessor.
-                    is_active = getattr(node, "is_active", None)
-                    if callable(is_active):
-                        try:
-                            rec["is_active"] = bool(is_active())
-                        except Exception as exc:
-                            logger.debug("is_active() failed for %s: %s", path, exc, exc_info=True)
-                out[path] = rec
-            return out
+            """Return existence, activity, creatability and kind of each path."""
+            return self._introspect("probe_paths", list(paths))
 
         with _timings.time("backend", "probe_path"):
-            async with self._lock:
-                return await asyncio.to_thread(_do)
+            return await self._read_locked(_do)
 
     async def mesh_adjacency_probe(
         self,
@@ -2084,8 +2201,7 @@ class PyFluentBackend(Backend):
         from ansys.fluent.mcp.common.timings import get_collector as _get_timings
 
         with _get_timings().time("backend", "mesh_adjacency_probe"):
-            async with self._lock:
-                return await asyncio.to_thread(_do)
+            return await self._read_locked(_do)
 
     async def get_command_arguments(self, path: str) -> dict[str, Any] | None:
         """Introspect a Command's keyword-argument signature via PyFluent.
@@ -2162,17 +2278,31 @@ class PyFluentBackend(Backend):
 
                 attrs_fn = getattr(child, "get_attrs", None)
                 if callable(attrs_fn):
+                    is_active_flag: bool | None = None
                     try:
-                        raw = attrs_fn(["active?", "allowed-values"]) or {}
+                        active_raw = attrs_fn(["active?"]) or {}
                     except Exception:
-                        raw = {}
-                    if isinstance(raw, dict):
-                        is_active_flag = raw.get("active?")
-                        if is_active_flag is not None:
-                            info["is_active"] = bool(is_active_flag)
-                        allowed = raw.get("allowed-values")
-                        if isinstance(allowed, list) and allowed and info.get("is_active", True):
-                            info["allowed_values"] = list(allowed)[:25]
+                        active_raw = {}
+                    if isinstance(active_raw, dict) and isinstance(active_raw.get("attrs"), dict):
+                        active_raw = active_raw["attrs"]
+                    if isinstance(active_raw, dict):
+                        if active_raw.get("active?") is not None:
+                            is_active_flag = bool(active_raw["active?"])
+                    if is_active_flag is not None:
+                        info["is_active"] = is_active_flag
+                    if info.get("is_active", True):
+                        try:
+                            allowed_raw = attrs_fn(["allowed-values"]) or {}
+                        except Exception:
+                            allowed_raw = {}
+                        if isinstance(allowed_raw, dict) and isinstance(
+                            allowed_raw.get("attrs"), dict
+                        ):
+                            allowed_raw = allowed_raw["attrs"]
+                        if isinstance(allowed_raw, dict):
+                            allowed = allowed_raw.get("allowed-values")
+                            if isinstance(allowed, list) and allowed:
+                                info["allowed_values"] = list(allowed)[:25]
                 else:
                     is_active = getattr(child, "is_active", None)
                     active_ok = True
@@ -2199,8 +2329,7 @@ class PyFluentBackend(Backend):
                 args[n] = info
             return {"argument_names": names, "arguments": args}
 
-        async with self._lock:
-            return await asyncio.to_thread(_do)
+        return await self._read_locked(_do)
 
     async def describe_named_object_template(self, path: str) -> dict[str, Any] | None:
         """Describe the field shape of a fresh child of a NamedObject collection.
@@ -2292,9 +2421,18 @@ class PyFluentBackend(Backend):
                 "units-quantity",
             ]
             fields: dict[str, Any] = {}
+            # One recursive query covers every leaf; Fluent omits inactive leaves.
+            batched = subtree_attrs(sample_inst, _leaf_attrs) if sample_inst is not None else None
             for name in child_names[:60]:  # cap to keep payload small
                 bases: list[str] = []
-                leaf = getattr(sample_inst, name, None) if sample_inst is not None else None
+                try:
+                    leaf = (
+                        object.__getattribute__(sample_inst, name)
+                        if sample_inst is not None
+                        else None
+                    )
+                except AttributeError:
+                    leaf = getattr(sample_inst, name, None)
                 # Preferred: read the live leaf's class mro.
                 if leaf is not None:
                     bases = [b.__name__ for b in type(leaf).__mro__[:6]]
@@ -2309,34 +2447,37 @@ class PyFluentBackend(Backend):
                     bases[0] if bases else "unknown",
                 )
                 info: dict[str, Any] = {"type_hint": type_hint}
-                # Single batched get_attrs() per leaf — replaces the
-                # legacy sequential allowed_values()/min()/max() chain.
+                # Attributes come from the batched query; otherwise one
+                # get_attrs() per leaf instead of allowed_values()/min()/max().
                 if leaf is not None:
+                    raw: Any = None
+                    if batched is not None:
+                        raw = batched.get(name, {"active?": False})
                     fn = getattr(leaf, "get_attrs", None)
-                    if callable(fn):
+                    if raw is None and callable(fn):
                         try:
                             raw = fn(_leaf_attrs) or {}
                         except Exception:
                             raw = {}
-                        if isinstance(raw, dict):
-                            allowed = raw.get("allowed-values")
-                            if isinstance(allowed, list) and allowed:
-                                info["allowed_values"] = list(allowed)[:25]
-                            if "active?" in raw:
-                                info["is_active"] = bool(raw["active?"])
-                            if "read-only?" in raw:
-                                info["is_read_only"] = bool(raw["read-only?"])
-                            if "user-creatable?" in raw:
-                                info["is_user_creatable"] = bool(raw["user-creatable?"])
-                            if "min" in raw and raw["min"] is not None:
-                                info["min"] = raw["min"]
-                            if "max" in raw and raw["max"] is not None:
-                                info["max"] = raw["max"]
-                            if "default" in raw and raw["default"] is not None:
-                                info["default"] = raw["default"]
-                            units = raw.get("units-quantity")
-                            if units:
-                                info["units"] = units
+                    if isinstance(raw, dict):
+                        allowed = raw.get("allowed-values")
+                        if isinstance(allowed, list) and allowed:
+                            info["allowed_values"] = list(allowed)[:25]
+                        if "active?" in raw:
+                            info["is_active"] = bool(raw["active?"])
+                        if "read-only?" in raw:
+                            info["is_read_only"] = bool(raw["read-only?"])
+                        if "user-creatable?" in raw:
+                            info["is_user_creatable"] = bool(raw["user-creatable?"])
+                        if "min" in raw and raw["min"] is not None:
+                            info["min"] = raw["min"]
+                        if "max" in raw and raw["max"] is not None:
+                            info["max"] = raw["max"]
+                        if "default" in raw and raw["default"] is not None:
+                            info["default"] = raw["default"]
+                        units = raw.get("units-quantity")
+                        if units:
+                            info["units"] = units
                 fields[name] = info
             out: dict[str, Any] = {
                 "child_class": getattr(child_cls, "__name__", "unknown"),
@@ -2366,8 +2507,7 @@ class PyFluentBackend(Backend):
                 }
             return out
 
-        async with self._lock:
-            return await asyncio.to_thread(_do)
+        return await self._read_locked(_do)
 
     async def list_fields(self, *, scope: str = "any") -> dict[str, Any] | None:
         """Enumerate solver field/variable names available for reports & post.
@@ -2422,8 +2562,7 @@ class PyFluentBackend(Backend):
                         return {"fields": names[:200], "scope": scope, "source": fn_name}
             return None
 
-        async with self._lock:
-            return await asyncio.to_thread(_do)
+        return await self._read_locked(_do)
 
     async def get_targeted_context(
         self,
@@ -2459,15 +2598,14 @@ class PyFluentBackend(Backend):
             dict[str, Any]
                 Mapping containing the operation result.
             """
-            return collect_targeted_context(
-                self._settings_root(),
+            return self._introspect(
+                "collect_targeted_context",
                 paths_to_check=paths_to_check,
                 named_object_types=named_object_types or [],
                 instance_state_fetch=instance_state_fetch or [],
             )
 
-        async with self._lock:
-            return await asyncio.to_thread(_do)
+        return await self._read_locked(_do)
 
     # ------------------------------------------------------------------
     # Code execution
@@ -2762,32 +2900,16 @@ class PyFluentBackend(Backend):
                 error_code="forbidden_call",
                 message=(
                     "Reflection-based writes are forbidden: "
-                    f"{sorted(set(reflection))}. Use direct attribute "
-                    "assignment (solver.x.y = value) or .set_state(...)."
+                    f"{sorted(set(reflection))}."
+                    + (
+                        sandbox_alternatives_hint(code, extra=tuple(reflection))
+                        or " Use direct attribute assignment (solver.x.y = value)"
+                        " or .set_state(...)."
+                    )
                 ),
             )
 
-        # Stateless intent guard: catch a fixed set of Fluent-specific
-        # crash signatures (BC rename with whitespace, VOF count direct-
-        # assign, intra-snippet use-before-create on named expressions,
-        # phase-material assignment before phase rename, setup writes
-        # while iterating). See solve/lib/intent_guard.py. Disable with
-        # ``FLUIDS_MCP_INTENT_GUARD=0``.
-        guard_warnings: list[str] = []
-        if _intent_guard.is_enabled():
-            live_named: Mapping[str, list[str]] = self._probe_live_named_for_guard()
-            iterating = self._probe_iterating_for_guard()
-            report = _intent_guard.evaluate(
-                code,
-                live_named_objects=live_named,
-                iterating=iterating,
-            )
-            if report.has_blocking:
-                return report.to_run_code_result()
-            # Non-blocking advisories (e.g. unit-less named expressions,
-            # `.tui.*` usage) are surfaced on the successful result so the
-            # caller — and any external MCP host — still sees the hint.
-            guard_warnings = [f.message for f in report.findings if f.severity == "warn"]
+        execution_warnings: list[str] = []
 
         def _do() -> RunCodeResult:
             """Execute the nested helper for the enclosing operation.
@@ -2840,6 +2962,14 @@ class PyFluentBackend(Backend):
                     message=str(exc),
                 )
 
+            try:
+                tree = self.prepare_execution_tree(tree, solver, local_ns)
+            except InvalidArgumentsError as exc:
+                return RunCodeResult(
+                    status="error", error_code="invalid_arguments", message=str(exc)
+                )
+            if isinstance(tree, RunCodeResult):
+                return tree
             last_expr_node: ast.Expression | None = None
             body = list(tree.body)
             if body and isinstance(body[-1], ast.Expr):
@@ -2903,6 +3033,14 @@ class PyFluentBackend(Backend):
             except Exception as exc:  # surface to callers
                 logger.exception("PyFluent run_code failed")
                 tb = traceback.format_exc(limit=8)
+                if isinstance(exc, (BackendUnavailableError, InvalidArgumentsError, UpstreamError)):
+                    return RunCodeResult(
+                        status="error",
+                        error_code=exc.error_code,
+                        stdout=stdout.getvalue(),
+                        stderr=stderr.getvalue() + "\n" + tb,
+                        message=str(exc),
+                    )
                 # Dead-channel detection: classify gRPC / channel-closed
                 # failures distinctly so callers (and ``session_status``)
                 # learn the truth on the very next call instead of
@@ -2945,10 +3083,10 @@ class PyFluentBackend(Backend):
             trace_call("run_code", summary=f"chars={len(code)}")
             with _get_timings().time("backend", "run_code"):
                 async with self._lock:
-                    result = await asyncio.to_thread(_do)
+                    result = await self._run_thread(_do)
             # Attach non-blocking guard advisories to a successful run.
-            if guard_warnings and result.status == "ok":
-                result.warnings = list(result.warnings or []) + guard_warnings
+            if execution_warnings and result.status == "ok":
+                result.warnings = list(result.warnings or []) + execution_warnings
         finally:
             # Mutating call → invalidate cached named objects / state.
             self.invalidate_live_caches()
@@ -3061,29 +3199,22 @@ class PyFluentBackend(Backend):
                 )
             return result
 
-        async with self._lock:
-            return await asyncio.to_thread(_do)
+        return await self._read_locked(_do)
 
     async def mesh_counts(self) -> dict[str, int | None]:
-        """Probe live mesh element totals via Fluent Scheme.
+        """Probe live mesh element totals via ``mesh.size_info()``.
 
         Returns ``{"cell_count", "face_count", "node_count"}``; each
-        value is ``int`` when the Scheme call resolved or ``None``
-        when unavailable (no mesh loaded, partition pending, Scheme
-        call failed). Never raises — surfaces failures as an all-
-        ``None`` payload so callers can branch on ``is None`` without
-        try/except.
+        value is ``int`` when the size table was printed or ``None``
+        when unavailable (no mesh loaded, command failed). Never
+        raises — surfaces failures as an all-``None`` payload so
+        callers can branch on ``is None`` without try/except.
 
-        Why Scheme: Fluent does not surface mesh-element totals on
-        the settings tree. The canonical accessor is
-        ``(inquire-grids)`` — it returns a list whose LAST element is
-        the global grid summary in the shape
-        ``(<id-or-name> cells faces nodes ...)``. ``cadr``/``caddr``/
-        ``cadddr`` extract the three counts. This matches the pattern
-        Fluent itself uses internally (e.g. in
-        ``wb-is-data-file-compatible?`` for cross-file count checks)
-        and is stable across versions back to 19.0. ``rpgetvar
-        'tinfo/n-cells`` does NOT exist as an rpvar.
+        Fluent has no structured mesh-total accessor on the settings
+        tree; ``mesh.size_info()`` is the settings-API command that
+        prints the global ``Level / Cells / Faces / Nodes`` table, which
+        :func:`parse_mesh_size` reads (same capture path as
+        :meth:`mesh_quality`).
 
         Returns
         -------
@@ -3103,84 +3234,15 @@ class PyFluentBackend(Backend):
         from ansys.fluent.mcp.common.backend_trace import trace_call
 
         trace_call("mesh_counts")
-
-        # Ask Fluent for cells / faces / nodes in a single round-trip:
-        # (inquire-grids) -> ((<g0> ...) ... (<gN> cells faces nodes ...))
-        # The last element is the global summary; cadr/caddr/cadddr
-        # pull the three counts. Wrapped in `if (pair? ...)` to return
-        # an empty list when no mesh is loaded so Python sees `[]`/`()`
-        # instead of a Scheme error.
-        _mesh_count_scheme = (
-            "(let ((__all (inquire-grids))) "
-            "  (if (pair? __all) "
-            "      (let ((__g (car (reverse __all)))) "
-            "        (list (cadr __g) (caddr __g) (cadddr __g))) "
-            "      '()))"
-        )
-
-        def _to_int(raw: Any) -> int | None:
-            """Convert a value to an integer.
-
-            Parameters
-            ----------
-            raw : Any
-                Raw string value to parse or validate.
-
-            Returns
-            -------
-            int | None
-                Optional value produced by the operation.
-            """
-            if raw is None or raw is False:
-                return None
-            try:
-                n = int(raw)
-            except (TypeError, ValueError):
-                try:
-                    n = int(float(raw))
-                except (TypeError, ValueError):
-                    return None
-            # Counts are always positive when a mesh is loaded; treat
-            # zero as "no mesh" (matches Fluent's pre-load behavior
-            # where the surface evaluates to 0 / nil).
-            return n if n > 0 else None
-
-        def _do() -> dict[str, int | None]:
-            """Execute the nested helper for the enclosing operation.
-
-            Returns
-            -------
-            dict[str, int | None]
-                Mapping containing the operation result.
-            """
-            solver = self._solver
-            if solver is None:
-                return empty
-            scheme = getattr(solver, "scheme", None) or getattr(solver, "scheme_eval", None)
-            if scheme is None:
-                return empty
-            try:
-                if hasattr(scheme, "eval"):
-                    raw = scheme.eval(_mesh_count_scheme)
-                else:
-                    raw = scheme(_mesh_count_scheme)
-            except Exception:  # fail-soft per docstring
-                return empty
-            # Expect a 3-element sequence (cells faces nodes). Anything
-            # shorter means no mesh / partial state.
-            if not isinstance(raw, (list, tuple)) or len(raw) < 3:
-                return empty
-            return {
-                "cell_count": _to_int(raw[0]),
-                "face_count": _to_int(raw[1]),
-                "node_count": _to_int(raw[2]),
-            }
+        from ansys.fluent.mcp.solve.backends.mesh_report_parsers import parse_mesh_size
 
         try:
-            async with self._lock:
-                counts = await asyncio.to_thread(_do)
-        except Exception:  # boundary
+            result = await self.run_code("session.settings.mesh.size_info()")
+        except Exception:  # fail-soft per docstring
             return empty
+        if getattr(result, "status", None) != "ok":
+            return empty
+        counts = parse_mesh_size(getattr(result, "stdout", "") or "")
         if any(v is not None for v in counts.values()):
             self._mesh_cache_put("mesh_counts", counts)
         return counts
@@ -3286,8 +3348,10 @@ class PyFluentBackend(Backend):
             root = self._settings_root()
             out: dict[str, Any] = {}
             try:
-                init = resolve_path(root, "solution.initialization")
-                out["initialized"] = bool(getattr(init, "is_initialized", lambda: False)())
+                field_data = getattr(getattr(self._require(), "fields", None), "field_data", None)
+                probe = getattr(field_data, "is_data_valid", None)
+                value = probe() if callable(probe) else None
+                out["initialized"] = value if type(value) is bool else None
             except Exception:
                 out["initialized"] = None
             try:
@@ -3323,8 +3387,7 @@ class PyFluentBackend(Backend):
                 out["utl_enabled"] = False
             return out
 
-        async with self._lock:
-            return await asyncio.to_thread(_do)
+        return await self._read_locked(_do)
 
     async def validate_code(self, code: str) -> RunCodeResult:
         """Validate code.
@@ -3436,7 +3499,200 @@ class PyFluentBackend(Backend):
                 )
             return RunCodeResult(status="ok", message="parse_ok", warnings=warnings)
 
-        return await asyncio.to_thread(_do)
+        return await self._run_thread(_do)
+
+    async def dry_run_write(
+        self,
+        path: str,
+        value: Any,
+        *,
+        kind: str = "set",
+        key: Optional[str] = None,
+        index: Optional[int] = None,
+    ) -> dict[str, Any]:
+        """Semantically preview a single write against LIVE state.
+
+        This is the PyFluent implementation of the ABC hook — it
+        answers "would ``<path> = value`` succeed right now?" without
+        mutating anything. The agent's :class:`PlanValidator` calls
+        this per step immediately before execution so an earlier
+        step's side-effect (a barrier flip, a phase rename) can flip
+        a downstream step from "fine" to "would-fail" and be caught
+        BEFORE the executor issues the write.
+
+        Implementation notes
+        --------------------
+        * Uses the same batched Scheme RPC ``node.get_attrs([...])``
+          that :meth:`probe_path` / :meth:`describe_named_object_template`
+          / :meth:`get_command_arguments` already use, so this method
+          costs at most one round-trip per call.
+        * When ``kind == "set_named"``, the check runs against the
+          named child ``path[key]``. When the child doesn't exist yet
+          AND the collection is not user-creatable, the response
+          reflects that.
+        * ``set_state`` / ``multi_edit`` are checked against the
+          collection / group root only — the executor's own
+          descriptor precheck already flattens the payload leaves
+          and calls ``dry_run_write`` per leaf.
+        * When the backend is not connected, returns ``status="ok"``
+          with a note (no live state to reason about).
+        """
+        if not self.is_connected():
+            return {
+                "status": "ok",
+                "note": "no live session; dry_run_write is a no-op",
+            }
+
+        # Choose the actual target path based on kind.
+        target_path = path
+        if kind == "set_named" and key:
+            # ``resolve_path`` supports bracket syntax path['key'].
+            target_path = f"{path}['{key}']"
+        elif kind == "set_list_item" and index is not None:
+            target_path = f"{path}[{int(index)}]"
+
+        def _do() -> dict[str, Any]:
+            try:
+                root = self._settings_root()
+            except Exception as exc:  # noqa: BLE001
+                return {
+                    "status": "ok",
+                    "note": f"could not obtain settings root: {exc}",
+                }
+
+            validation = self.validate_write_target(target_path, value)
+            if validation is not None:
+                return validation
+
+            # Resolve the node. Missing path is a definitive "would fail".
+            try:
+                node = resolve_path(root, target_path)
+            except AttributeError as exc:
+                return {
+                    "status": "error",
+                    "error_code": "unknown_attribute",
+                    "message": f"path {target_path!r} does not exist: {exc}",
+                    "hint": (
+                        "call ``find_api`` to locate the intended path "
+                        "or ``get_help`` on the parent to enumerate "
+                        "available children"
+                    ),
+                }
+            except Exception as exc:  # noqa: BLE001
+                return {
+                    "status": "error",
+                    "error_code": "unknown_attribute",
+                    "message": f"could not resolve {target_path!r}: {exc}",
+                }
+
+            # Batched attribute fetch — one Scheme RPC for
+            # active? + allowed-values + read-only? + user-creatable?
+            active: bool | None = None
+            allowed_values: list[Any] = []
+            read_only: bool | None = None
+            get_attrs = getattr(node, "get_attrs", None)
+            if callable(get_attrs):
+                try:
+                    raw = get_attrs(["active?", "allowed-values", "read-only?"])
+                except Exception:  # noqa: BLE001
+                    raw = {}
+                if isinstance(raw, dict):
+                    if "active?" in raw and raw["active?"] is not None:
+                        active = bool(raw["active?"])
+                    a_vals = raw.get("allowed-values")
+                    if isinstance(a_vals, (list, tuple)):
+                        allowed_values = list(a_vals)
+                    if "read-only?" in raw and raw["read-only?"] is not None:
+                        read_only = bool(raw["read-only?"])
+
+            # Legacy fallback for backends whose get_attrs doesn't yet
+            # publish these keys.
+            if active is None:
+                is_active_fn = getattr(node, "is_active", None)
+                if callable(is_active_fn):
+                    try:
+                        active = bool(is_active_fn())
+                    except Exception:  # noqa: BLE001
+                        active = None
+            if not allowed_values:
+                for name in ("allowed_values", "get_allowed_values"):
+                    fn = getattr(node, name, None)
+                    if callable(fn):
+                        try:
+                            av = fn()
+                        except Exception:  # noqa: BLE001
+                            av = None
+                        if isinstance(av, (list, tuple)) and av:
+                            allowed_values = list(av)
+                            break
+
+            # 1. Inactive path -> refuse.
+            if active is False:
+                return {
+                    "status": "error",
+                    "error_code": "inactive_target",
+                    "message": (
+                        f"path {target_path!r} is not active under the current solver mode"
+                    ),
+                    "inactive_path": target_path,
+                    "hint": (
+                        "Inspect the current settings metadata with get_help or get_state "
+                        "and select an active settings path."
+                    ),
+                }
+
+            # 2. Read-only -> refuse writes.
+            write_kinds = ("set", "set_named", "set_list_item", "set_state", "multi_edit")
+            if read_only and kind in write_kinds:
+                return {
+                    "status": "error",
+                    "error_code": "read_only_leaf",
+                    "message": f"{target_path!r} is read-only in the current state",
+                    "hint": (
+                        "read-only leaves usually depend on a governing "
+                        "model toggle (e.g. energy.enabled); enable the "
+                        "parent model before writing"
+                    ),
+                }
+
+            # 3. Value not in allowed_values -> refuse. Only checked
+            #    for scalar-shaped kinds; partial-state dicts are
+            #    caller-flattened by the executor's descriptor
+            #    precheck (which itself calls this method per leaf).
+            if allowed_values and kind in ("set", "set_named", "set_list_item"):
+                # Normalise both sides so ``k-omega`` matches ``k_omega``.
+                def _norm(v: Any) -> str:
+                    return str(v).replace("-", "_").strip().lower()
+
+                norm_value = _norm(value)
+                norm_allowed = {_norm(a): a for a in allowed_values}
+                if norm_value not in norm_allowed:
+                    return {
+                        "status": "error",
+                        "error_code": "value_not_allowed",
+                        "message": (
+                            f"value {value!r} is not in the allowed set for {target_path!r}"
+                        ),
+                        "allowed_values": list(allowed_values),
+                        "rejected_value": str(value),
+                        "hint": (
+                            "pick one of ``allowed_values``; the check "
+                            "normalises ``-`` / ``_`` and case, so a "
+                            "canonicalisation mismatch would not have "
+                            "reached this diagnostic"
+                        ),
+                    }
+
+            return {"status": "ok"}
+
+        try:
+            return await self._read_locked(_do)
+        except Exception as exc:  # noqa: BLE001 — dry_run_write must never
+            # raise; the whole point is a soft-fail preview.
+            return {
+                "status": "ok",
+                "note": f"dry_run_write internal error: {exc}",
+            }
 
     # ------------------------------------------------------------------
     # Visuals
@@ -3457,38 +3713,26 @@ class PyFluentBackend(Backend):
         """
         if self._solver is None:
             raise NotConnectedError("PyFluent backend is not connected.")
+        path = await self.solver_scratch_path(".png")
 
-        def _do() -> dict[str, Any]:
-            """Execute the nested helper for the enclosing operation.
-
-            Returns
-            -------
-            dict[str, Any]
-                Mapping containing the operation result.
-            """
+        def _do() -> None:
+            """Save the active graphics window to ``path`` where Fluent runs."""
             solver = self._require()
-            tmp = tempfile.NamedTemporaryFile(suffix=".png", delete=False)
-            tmp.close()
+            save = None
             try:
-                save = None
-                try:
-                    save = solver.settings.results.graphics.picture.save_picture
-                except AttributeError:
-                    pass
-                if save is None:
-                    raise UpstreamError("Screenshot API not available on this PyFluent version.")
-                save(file_name=tmp.name)
-                with Path(tmp.name).open("rb") as f:
-                    data = f.read()
-                return {
-                    "format": "png",
-                    "data": base64.b64encode(data).decode("ascii"),
-                    "view": view,
-                }
-            finally:
-                try:
-                    Path(tmp.name).unlink()
-                except OSError:
-                    pass
+                save = solver.settings.results.graphics.picture.save_picture
+            except AttributeError:
+                pass
+            if save is None:
+                raise UpstreamError("Screenshot API not available on this PyFluent version.")
+            save(file_name=path)
 
-        return await asyncio.to_thread(_do)
+        try:
+            await self._run_thread(_do)
+        finally:
+            data = await self.read_solver_file(path)
+        return {
+            "format": "png",
+            "data": base64.b64encode(data).decode("ascii"),
+            "view": view,
+        }

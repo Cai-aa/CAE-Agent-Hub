@@ -1,7 +1,5 @@
 # CAE Agent Hub
 
-**仅限非商业用途。** [根许可证](LICENSE)覆盖的材料可用于非商业学习、教学和研究。商业使用必须另行取得书面许可；独立许可组件仍适用各自条款。
-
 <p align="center"><strong>让 AI 连接真实 CAE，让仿真留下可核查的证据。</strong></p>
 <p align="center"><a href="README.md">English</a> · <strong>简体中文</strong></p>
 
@@ -102,6 +100,7 @@ Re≈498；细网格全管静压降2.93381 Pa。<br>
 | [PyAnsys MCP collection](MCP/Ansys/PyAnsys) | 各PyAnsys专用适配器及其独立说明 |
 | [Adams](MCP/Adams/README.zh-CN.md) | 刚体机构与有界批处理；原生数值检查通过，live连接尚未验证（[验证记录](MCP/Adams/VALIDATION.md)） |
 | [Peridigm](MCP/Peridigm) | 原型；限定模板已验证的近场动力学与损伤结果回放 |
+| [PeriPilot（独立桌面智能体）](apps/PeriPilot/README.zh-CN.md) | 独立 Peridigm 仿真智能体与 Electron/Three.js 桌面工作台，支持 8 功能块 YAML 自主收敛、3D 几何/云图与内敛 P1 证据链审计 |
 
 **Skills：** [完整索引](Skill/README.zh-CN.md) · [Abaqus分析流程](Skill/abaqus/README.zh-CN.md) · [Ansys结构工作流](Skill/Ansys/ansys-structural-workbench) · [通用圆柱O-grid](Skill/General/cylinder-o-grid)
 
@@ -254,6 +253,8 @@ CAE-Agent-Hub/
       optimization/
       reference/
   Subagent/
+  apps/
+    PeriPilot/     # 独立 Peridigm 桌面智能体（backend 内核 + Electron/React/Three.js 桌面端）
   models/
   viewer/
   assets/readme/   # 精选结果图与来源记录
@@ -294,11 +295,9 @@ npm.cmd run build
 
 ## 许可证
 
-根许可证覆盖的材料采用 **CAE Agent Hub 非商业许可证 1.0**，属于自定义源码可用许可，并非 MIT 许可证，也不是经 OSI 批准的开源许可证。完整条款见 [LICENSE](LICENSE)，其中英文文本为准，附中文译文。
+本仓库采用 **MIT 许可证**，详情见 [LICENSE](LICENSE)。
 
-未经相关著作权人另行书面许可，**不得用于商业用途**，包括企业内部业务、商业研发、收费咨询或培训、SaaS/API 服务，以及商业产品集成。允许遵守许可证条款的非商业使用、修改和再分发，且须保留版权声明、许可证及非商业限制。
-
-带有独立许可证或第三方声明的组件继续适用原有条款。此次变更不撤销此前副本或版本依据 MIT 或其他许可证已授予的权利。
+带有独立许可证或第三方声明的组件继续适用原有条款。
 
 ## Peridigm 开发模块
 

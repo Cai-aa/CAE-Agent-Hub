@@ -7,7 +7,7 @@
 </p>
 
 [![PyAnsys](https://img.shields.io/badge/Py-Ansys-ffc107.svg?logo=data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAABDklEQVQ4jWNgoDfg5mD8vE7q/3bpVyskbW0sMRUwofHD7Dh5OBkZGBgW7/3W2tZpa2tLQEOyOzeEsfumlK2tbVpaGj4N6jIs1lpsDAwMJ278sveMY2BgCA0NFRISwqkhyQ1q/Nyd3zg4OBgYGNjZ2ePi4rB5loGBhZnhxTLJ/9ulv26Q4uVk1NXV/f///////69du4Zdg78lx//t0v+3S88rFISInD59GqIH2esIJ8G9O2/XVwhjzpw5EAam1xkkBJn/bJX+v1365hxxuCAfH9+3b9/+////48cPuNehNsS7cDEzMTAwMMzb+Q2u4dOnT2vWrMHu9ZtzxP9vl/69RVpCkBlZ3N7enoDXBwEAAA+YYitOilMVAAAAAElFTkSuQmCC)](https://docs.pyansys.com/)
-[![Python](https://img.shields.io/badge/python-3.12%2B-blue.svg)](https://www.python.org/)
+[![Python](https://img.shields.io/badge/python-3.13%2B-blue.svg)](https://www.python.org/)
 [![License: Apache%202.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
 [![ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 
@@ -28,15 +28,19 @@ Supported AEDT applications include HFSS, Maxwell 2D/3D, Q2D, Q3D, Icepak, Circu
 
 ### Run without cloning
 
-Install [uv](https://docs.astral.sh/uv/getting-started/installation/) first.
-It includes `uvx`, which downloads and runs PyAEDT-MCP without cloning the
-repository.
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and
+[Git](https://git-scm.com/downloads) first. Git is required because `uvx`
+downloads and runs PyAEDT-MCP directly from this repository without cloning it.
+Python 3.13 is recommended; `--python 3.13` selects it explicitly and lets uv
+download it if needed.
 
 ```bash
-uvx --from git+https://github.com/ansys/pyaedt-mcp.git ansys-aedt-mcp
+uvx --python 3.13 --from git+https://github.com/ansys/pyaedt-mcp.git ansys-aedt-mcp
 ```
 
 ### Install locally
+
+Use a Python 3.13 or later environment (3.13 recommended).
 
 ```bash
 pip install git+https://github.com/ansys/pyaedt-mcp.git
@@ -47,6 +51,18 @@ Or use `uv`:
 ```bash
 uv pip install git+https://github.com/ansys/pyaedt-mcp.git
 ```
+
+### Windows installer
+
+Windows releases include `PyAEDT-MCP-Installer-windows.exe`:
+
+- Installs the desktop manager into `C:\Program Files\ANSYS Inc\PyAEDT MCP`.
+- Adds a Start Menu entry and registers an uninstaller in Windows Installed Apps.
+- On first use, creates `%APPDATA%\.pyaedt_mcp\.venv` and uses bundled CPython 3.13 and `uv` to install `ansys-aedt-mcp` from PyPI.
+- Supports offline installation from the Settings tab. Each install or update prompts you to select a Python 3.13 wheelhouse ZIP and installs only from that archive, without querying package indexes.
+- Saves the offline installation selection in `%APPDATA%\.pyaedt_mcp\settings.yaml`.
+
+Opening the executable provides setup, HTTP server controls, AEDT options, and stdio or HTTP profiles for Copilot/VS Code, Claude, Cursor, Codex, and OpenCode.
 
 ### Install for development
 
@@ -68,7 +84,8 @@ pre-commit install
 
 ## Requirements
 
-- Python 3.12 or later
+- Python 3.13 or later (3.13 recommended)
+- [Git](https://git-scm.com/downloads) to install or run PyAEDT-MCP directly from this repository with `uv`
 - AEDT 2022 R2 or later for gRPC workflows
 - A local AEDT installation or a reachable remote AEDT gRPC endpoint
 
@@ -95,7 +112,7 @@ pre-commit install
    Start an HTTP server through `uvx` without cloning:
 
    ```bash
-   uvx --index-strategy unsafe-best-match \
+   uvx --python 3.13 --index-strategy unsafe-best-match \
      --from git+https://github.com/ansys/pyaedt-mcp.git ansys-aedt-mcp \
      --transport http --http-host 127.0.0.1 --http-port 8080
    ```

@@ -1,0 +1,11 @@
+{
+ "_note": "Reviewed material table used by `peri spec recommend` (hint = key or alias). Values are recommendations (status assumed) until the user confirms them.",
+ "soda_lime_glass": {
+  "aliases": ["glass", "soda-lime glass", "soda lime glass", "玻璃", "钠钙玻璃"],
+  "rho": {"value": 2440.0, "unit": "kg/m3", "basis": "Ha & Bobaru (2010) Int J Fract 162:229-244, Table 1 (dynamic branching in soda-lime glass)"},
+  "E": {"value": 72e9, "unit": "Pa", "basis": "Ha & Bobaru (2010), Table 1"},
+  "G0": {"value": 3.8, "unit": "J/m2", "basis": "Ha & Bobaru (2010), Table 1"},
+  "nu": {"value": 0.22, "unit": "1", "basis": "typical handbook value for soda-lime glass; Ha & Bobaru (2010) use a 2D bond-based model with fixed nu, so the 3D LPS value is not from that paper"},
+  "reviewed_cases": ["kb/reviewed-cases/t2", "kb/reviewed-cases/t3", "kb/reviewed-cases/t0"]
+ }
+}

@@ -4,7 +4,7 @@ build-backend = "flit_core.buildapi"
 
 [project]
 name = "ansys-mechanical-mcp"
-version = "0.2.1"
+version = "0.3.1"
 description = "Model Context Protocol (MCP) server for Ansys Mechanical through PyMechanical"
 readme = "README.md"
 requires-python = ">=3.12,<4"
@@ -43,29 +43,29 @@ classifiers = [
 dependencies = [
     "ansys-mechanical-core>=0.12.0",
     "ansys-common-mcp>=0.3.0",
-    "matplotlib==3.11.1",
+    "matplotlib==3.11.2",
     "tabulate==0.10.0",
 ]
 
 [project.optional-dependencies]
 tests = [
-    "ansys-common-mcp==0.3.3",
-    "ansys-mechanical-core==0.13.2",
-    "matplotlib==3.11.1",
+    "ansys-common-mcp==0.3.6",
+    "ansys-mechanical-core==0.13.4",
+    "matplotlib==3.11.2",
     "pytest==9.1.1",
     "pytest-asyncio==1.4.0",
     "pytest-cov==7.1.0",
-    "pytest-mock==3.15.1",
+    "pytest-mock==3.17.0",
     "tabulate==0.10.0",
 ]
 
 doc = [
-    "ansys-common-mcp==0.3.3",
-    "ansys-mechanical-core==0.13.2",
-    "ansys-sphinx-theme[autoapi,changelog]==1.10.0",
-    "matplotlib==3.11.1",
-    "numpydoc==1.10.0",
-    "sphinx-autodoc-typehints==3.13.4",
+    "ansys-common-mcp==0.3.6",
+    "ansys-mechanical-core==0.13.4",
+    "ansys-sphinx-theme[autoapi,changelog]==1.11.0",
+    "matplotlib==3.11.2",
+    "numpydoc==1.11.0",
+    "sphinx-autodoc-typehints==3.17.2",
     "sphinx-design==0.7.0",
     "sphinx-notfound-page==1.1.0",
     "tabulate==0.10.0",

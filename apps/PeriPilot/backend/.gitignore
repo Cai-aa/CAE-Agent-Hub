@@ -1,0 +1,12 @@
+jobs/
+.venv/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+*.e
+*.e.[0-9]*.[0-9]*
+experiments/**/runs/
+experiments/03-peripilot-g1/wp0.2-baselines/*/points.txt
+experiments/03-peripilot-g1/wp0.2-baselines/*/top.txt
+experiments/03-peripilot-g1/wp0.2-baselines/*/bottom.txt
+experiments/03-peripilot-g1/store/

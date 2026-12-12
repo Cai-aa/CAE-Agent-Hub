@@ -167,6 +167,14 @@ WORKBENCH_MCP_QUEUE_ROOT=<本目录路径>\workbench_queue
 WORKBENCH_MCP_PORT=9885
 ```
 
+如果 Workbench 继承了其他客户端的路径，可在已安装的 ACT `main.py` 旁创建
+`workbench_mcp_paths.env`，以 `KEY=value` 格式设置绝对路径
+`WORKBENCH_MCP_ROOT` 和 `WORKBENCH_MCP_QUEUE_ROOT`。这两项优先于继承的环境变量。
+队列路径必须与 `workbench_queue_install_info_tool` 返回值一致，否则定时器虽在运行，
+却会监听另一个目录。修改后重新加载扩展或重启 Ansys；配置仓库的 `workbench_plugin`
+目录不可用时，插件会使用已安装的 `main.py` 同目录脚本。
+文件队列只在 Mechanical 上下文处理，避免 Workbench 进程抢先消费模型请求。
+
 打开 Mechanical 后，可以使用 `Workbench MCP` 工具栏：
 
 - `Process MCP Queue`：处理一次待执行的文件队列请求。

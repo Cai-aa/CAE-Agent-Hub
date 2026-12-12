@@ -347,6 +347,24 @@ def test_safe_builtins_allow_whitelisted_imports_and_block_unsafe_ones():
     assert "__import__" in builtins
     assert "eval" not in builtins
 
+    class Probe:
+        visible = "ok"
+
+    probe = Probe()
+    assert builtins["getattr"](probe, "visible") == "ok"
+    assert builtins["hasattr"](probe, "visible") is True
+    assert builtins["hasattr"](probe, "sys") is False
+    with pytest.raises(AttributeError):
+        builtins["getattr"](probe, "sys")
+    with pytest.raises(AttributeError):
+        builtins["getattr"](probe, "__" + "globals" + "__")
+    with pytest.raises(AttributeError):
+        builtins["setattr"](probe, "sys", None)
+    with pytest.raises(AttributeError):
+        builtins["delattr"](probe, "sys")
+    # explicitly allow-listed dunder reads still work through the guard
+    assert builtins["getattr"](probe, "__class__") is Probe
+
 
 def test_filter_launch_kwargs_for_var_kwargs_and_uninspectable_callables():
     """Verify that filter launch kwargs for var kwargs and uninspectable callables.
@@ -435,13 +453,11 @@ def test_pyfluent_backend_basic_helpers_and_metadata_methods():
         )
     )
     backend._solver = SimpleNamespace(
-        settings=root, scheme=SimpleNamespace(eval=lambda _expr: True)
+        settings=root, scheme=SimpleNamespace(eval=lambda _expr: True), is_active=lambda: True
     )
 
     assert backend.is_connected() is True
     assert backend._settings_root() is root
-    assert backend._probe_live_named_for_guard() == {"setup.named_expressions": ["expr"]}
-    assert backend._probe_iterating_for_guard() is True
     assert asyncio.run(backend.get_allowed_values(["setup.allowed_node", "missing"])) == {
         "setup.allowed_node": ["a", "b"],
         "missing": [],
@@ -796,33 +812,56 @@ def test_pyfluent_connect_import_failure_launch_failure_and_close_fallback(monke
     assert backend._solver is None
 
 
-def test_pyfluent_guard_probe_failure_paths():
-    """Verify that pyfluent guard probe failure paths.
+def test_pyfluent_dry_run_write_previews_live_write_failures():
+    """Verify that dry-run write catches live-path failures without mutating."""
 
-    Returns
-    -------
-    None
-        The function completes through its side effects.
-    """
+    read_only = FakeSettingsNode(attrs={"active?": True, "read-only?": True})
+    inactive = FakeSettingsNode(attrs={"active?": False})
+    model = FakeSettingsNode(attrs={"active?": True, "allowed-values": ["k-omega", "k-epsilon"]})
+    fallback_model = FakeSettingsNode(active=True, allowed=["steady", "transient"])
+    wall = FakeNamedCollection(
+        ["wall-1"],
+        items={"wall-1": FakeSettingsNode(attrs={"active?": True, "allowed-values": ["Coupled"]})},
+    )
+    values = [FakeSettingsNode(attrs={"active?": True, "allowed-values": [10, 20]})]
+    root = SimpleNamespace(
+        setup=SimpleNamespace(
+            boundary_conditions=SimpleNamespace(wall=wall),
+            general=SimpleNamespace(solver=SimpleNamespace(time=fallback_model)),
+            models=SimpleNamespace(viscous=SimpleNamespace(model=model)),
+            read_only=read_only,
+            inactive=inactive,
+            values=values,
+        )
+    )
     backend = pyfluent.PyFluentBackend()
-    assert backend._probe_live_named_for_guard() == {}
-    assert backend._probe_iterating_for_guard() is False
+    backend._solver = SimpleNamespace(settings=root, is_active=lambda: True)
 
-    backend._solver = SimpleNamespace(
-        settings=SimpleNamespace(setup=SimpleNamespace()), scheme=None
-    )
-    assert backend._probe_live_named_for_guard() == {}
-    assert backend._probe_iterating_for_guard() is False
+    missing = asyncio.run(backend.dry_run_write("setup.missing", "x"))
+    inactive_result = asyncio.run(backend.dry_run_write("setup.inactive", "x"))
+    read_only_result = asyncio.run(backend.dry_run_write("setup.read_only", "x"))
+    assert missing["error_code"] == "unknown_attribute"
+    assert inactive_result["error_code"] == "inactive_target"
+    assert read_only_result["error_code"] == "read_only_leaf"
 
-    failing_named = SimpleNamespace(
-        get_object_names=lambda: (_ for _ in ()).throw(RuntimeError("inactive"))
-    )
-    backend._solver = SimpleNamespace(
-        settings=SimpleNamespace(setup=SimpleNamespace(named_expressions=failing_named)),
-        scheme=FakeScheme(raises=True),
-    )
-    assert backend._probe_live_named_for_guard() == {}
-    assert backend._probe_iterating_for_guard() is False
+    rejected = asyncio.run(backend.dry_run_write("setup.models.viscous.model", "bad"))
+    assert rejected["error_code"] == "value_not_allowed"
+    assert rejected["allowed_values"] == ["k-omega", "k-epsilon"]
+
+    assert asyncio.run(backend.dry_run_write("setup.models.viscous.model", "K_Omega")) == {
+        "status": "ok"
+    }
+    assert asyncio.run(backend.dry_run_write("setup.general.solver.time", "Transient")) == {
+        "status": "ok"
+    }
+    assert asyncio.run(
+        backend.dry_run_write(
+            "setup.boundary_conditions.wall", "Coupled", kind="set_named", key="wall-1"
+        )
+    ) == {"status": "ok"}
+    assert asyncio.run(
+        backend.dry_run_write("setup.values", 20, kind="set_list_item", index=0)
+    ) == {"status": "ok"}
 
 
 def test_pyfluent_live_context_methods_with_fake_settings_tree(monkeypatch):
@@ -946,7 +985,7 @@ def test_pyfluent_live_context_methods_with_fake_settings_tree(monkeypatch):
         settings=root, scheme=FakeScheme(values={"(%cx-is-solution-iterating)": False})
     )
 
-    monkeypatch.setattr(pyfluent, "discover_named_objects_via_scheme", lambda _solver: None)
+    monkeypatch.setattr(backend, "discover_named_objects", lambda _solver: None)
     monkeypatch.setattr(
         pyfluent,
         "discover_named_objects_via_walk",
@@ -1118,8 +1157,9 @@ def test_get_command_arguments_skips_allowed_values_on_inactive_argument(monkeyp
     assert "allowed_values" not in args["normal_computation_method"]
     assert calls["allowed_values"] == []
     assert calls["get_attrs"] == [
-        ("active?", "allowed-values"),
-        ("active?", "allowed-values"),
+        ("active?",),
+        ("allowed-values",),
+        ("active?",),
     ]
 
 
@@ -1303,7 +1343,10 @@ def test_pyfluent_mesh_adjacency_fields_and_status_helpers():
     fields = SimpleNamespace(get_scalar_field_info=lambda: {"pressure": {}, "velocity": {}})
     backend = pyfluent.PyFluentBackend()
     backend._solver = SimpleNamespace(
-        settings=root, field_info=fields, scheme=FakeScheme(values={})
+        settings=root,
+        field_info=fields,
+        fields=SimpleNamespace(field_data=SimpleNamespace(is_data_valid=lambda: True)),
+        scheme=FakeScheme(values={}),
     )
 
     assert asyncio.run(backend.mesh_adjacency_probe(["fluid", "solid"])) == {
@@ -1326,6 +1369,32 @@ def test_pyfluent_mesh_adjacency_fields_and_status_helpers():
     broken_backend._solver = SimpleNamespace(settings=SimpleNamespace())
     broken_status = asyncio.run(broken_backend.solver_status())
     assert broken_status == {"initialized": None, "utl_enabled": False}
+
+
+@pytest.mark.parametrize("valid", [True, False, None, "false", 1])
+def test_solver_status_uses_live_solution_data_availability(valid):
+    """Missing/non-boolean observations stay unknown rather than becoming false."""
+    backend = pyfluent.PyFluentBackend()
+    backend._solver = SimpleNamespace(
+        settings=SimpleNamespace(),
+        fields=SimpleNamespace(field_data=SimpleNamespace(is_data_valid=lambda: valid)),
+    )
+    status = asyncio.run(backend.solver_status())
+    assert status["initialized"] is (valid if type(valid) is bool else None)
+
+
+def test_solver_status_failed_data_probe_remains_unknown():
+    """A transport failure must not establish an uninitialized solver."""
+
+    def failed():
+        raise RuntimeError("field data unavailable")
+
+    backend = pyfluent.PyFluentBackend()
+    backend._solver = SimpleNamespace(
+        settings=SimpleNamespace(),
+        fields=SimpleNamespace(field_data=SimpleNamespace(is_data_valid=failed)),
+    )
+    assert asyncio.run(backend.solver_status())["initialized"] is None
 
 
 def test_pyfluent_mesh_adjacency_and_field_failure_fallbacks():
@@ -1505,42 +1574,36 @@ def test_pyfluent_run_code_validate_help_mesh_reports_and_screenshot(monkeypatch
     )
     assert asyncio.run(backend.mesh_check())["raw"] == ""
 
-    backend._solver = SimpleNamespace(scheme=FakeScheme(values={}))
-    assert asyncio.run(backend.mesh_counts()) == {
-        "cell_count": None,
-        "face_count": None,
-        "node_count": None,
-    }
-    backend._solver = SimpleNamespace(
-        scheme=FakeScheme(values={next(iter(FakeScheme().values), "unused"): [10, "20", 0]})
+    none_counts = {"cell_count": None, "face_count": None, "node_count": None}
+    size_text = (
+        "\nMesh Size\n\nLevel    Cells    Faces    Nodes   Partitions\n"
+        "    0       10       20       30            2\n\n 1 cell zones, 3 face zones.\n"
     )
-    assert asyncio.run(backend.mesh_counts()) == {
-        "cell_count": None,
-        "face_count": None,
-        "node_count": None,
-    }
-    backend._solver = SimpleNamespace(scheme=lambda _expr: ["10", "20.0", 30])
+    backend._solver = SimpleNamespace(settings=SimpleNamespace())
+    size_calls = []
+
+    def _size_info(code, stdout=size_text, status="ok"):
+        size_calls.append(code)
+        return asyncio.sleep(0, RunCodeResult(status=status, stdout=stdout))
+
+    monkeypatch.setattr(backend, "run_code", _size_info)
     assert asyncio.run(backend.mesh_counts()) == {
         "cell_count": 10,
         "face_count": 20,
         "node_count": 30,
     }
+    assert size_calls == ["session.settings.mesh.size_info()"]
     backend.invalidate_mesh_cache()
-    backend._solver = SimpleNamespace(scheme=lambda _expr: [None, "bad", False])
-    assert asyncio.run(backend.mesh_counts()) == {
-        "cell_count": None,
-        "face_count": None,
-        "node_count": None,
-    }
-    backend.invalidate_mesh_cache()
-    backend._solver = SimpleNamespace(
-        scheme=lambda _expr: (_ for _ in ()).throw(RuntimeError("scheme down"))
-    )
-    assert asyncio.run(backend.mesh_counts()) == {
-        "cell_count": None,
-        "face_count": None,
-        "node_count": None,
-    }
+    monkeypatch.setattr(backend, "run_code", lambda c: _size_info(c, stdout="No mesh.\n"))
+    assert asyncio.run(backend.mesh_counts()) == none_counts
+    monkeypatch.setattr(backend, "run_code", lambda c: _size_info(c, status="error"))
+    assert asyncio.run(backend.mesh_counts()) == none_counts
+
+    async def _boom(_code):
+        raise RuntimeError("size_info down")
+
+    monkeypatch.setattr(backend, "run_code", _boom)
+    assert asyncio.run(backend.mesh_counts()) == none_counts
     backend.invalidate_mesh_cache()
     backend._solver = SimpleNamespace()
     assert asyncio.run(backend.mesh_counts()) == {
@@ -1588,6 +1651,91 @@ def test_pyfluent_run_code_validate_help_mesh_reports_and_screenshot(monkeypatch
     backend._solver = None
     with pytest.raises(NotConnectedError):
         asyncio.run(backend.screenshot())
+
+
+def test_run_code_blocks_dataclasses_sys_modules_sandbox_escape():
+    """``dataclasses.sys.modules[...]`` must not reach real ``os``/``builtins``.
+
+    ``dataclasses`` is on the strict-mode allowed-import list and its module
+    object carries a plain (non-dunder) reference to the real ``sys`` module,
+    whose ``modules`` dict exposes every already-imported module -- including
+    ``os`` and the real ``builtins`` -- regardless of the restricted
+    ``__builtins__`` installed for ``exec``. The AST validator's forbidden-call
+    scanner only recognizes ``Name``/``Attribute`` call targets, so a call
+    reached through a ``Subscript`` (e.g. ``dataclasses.sys.modules['os']``)
+    was invisible to it. Ref: third-party report, run_code sandbox bypass.
+    """
+    backend = pyfluent.PyFluentBackend()
+    backend._solver = SimpleNamespace(settings=SimpleNamespace())
+
+    payload = (
+        "import dataclasses\n"
+        "__return__ = dataclasses.sys.modules['os'].popen("
+        "'echo SANDBOX_ESCAPE_CONFIRMED').read()\n"
+    )
+    result = asyncio.run(backend.run_code(payload))
+
+    assert result.status == "error"
+    assert result.error_code in {"forbidden_call", "forbidden_import", "forbidden_name"}
+
+    # Same primitive via ``typing`` (also allow-listed and also leaks ``sys``).
+    typing_payload = "import typing\n__return__ = typing.sys.modules['builtins'].eval('1+1')\n"
+    typing_result = asyncio.run(backend.run_code(typing_payload))
+    assert typing_result.status == "error"
+
+
+def test_run_code_blocks_dynamically_constructed_getattr_names():
+    """A runtime-built attribute-name string must not bypass the sandbox.
+
+    The AST validator only recognizes forbidden/dunder attribute names as
+    string *literals*. A name assembled at runtime (concatenation, slicing,
+    etc.) parses cleanly under ``strict=True`` because there is no literal
+    for the validator to match -- e.g. ``getattr(dataclasses, "s" + "ys")``
+    or ``getattr(type(1), "__" + "mro" + "__")`` walking to
+    ``object.__subclasses__()``. The runtime-guarded ``getattr`` installed
+    by ``_build_safe_builtins`` must catch these regardless.
+    """
+    backend = pyfluent.PyFluentBackend()
+    backend._solver = SimpleNamespace(settings=SimpleNamespace())
+
+    dataclasses_payload = (
+        "import dataclasses\n"
+        "name = 's' + 'ys'\n"
+        "__return__ = getattr(dataclasses, name).modules['builtins'].eval('1+1')\n"
+    )
+    assert asyncio.run(backend.run_code(dataclasses_payload)).status == "error"
+
+    mro_payload = (
+        "u = '_' + '_'\n"
+        "a2 = u + 'mro' + u\n"
+        "a3 = u + 'subclasses' + u\n"
+        "base = getattr(type(1), a2)[-1]\n"
+        "__return__ = len(getattr(base, a3)())\n"
+    )
+    assert asyncio.run(backend.run_code(mro_payload)).status == "error"
+
+
+def test_run_code_blocks_format_string_attribute_traversal():
+    """``"{0.__class__.__bases__}".format(x)`` must be rejected outright.
+
+    ``str.format``/``format_map`` resolve ``{0.attr}``/``{0[key]}`` field
+    syntax via CPython's C-level attribute/item protocol rather than the
+    Python ``getattr`` builtin, so this traversal is invisible to both the
+    dunder/``_FORBIDDEN_ATTRIBUTES`` literal checks and the runtime-guarded
+    ``getattr``. There is no legitimate use for this mini-language in
+    Fluent automation snippets, so ``.format``/``.format_map`` calls are
+    rejected unconditionally.
+    """
+    backend = pyfluent.PyFluentBackend()
+    backend._solver = SimpleNamespace(settings=SimpleNamespace())
+
+    payload = "tmpl = '{0.__class__.__bases__}'\n__return__ = tmpl.format(5)\n"
+    result = asyncio.run(backend.run_code(payload))
+    assert result.status == "error"
+    assert result.error_code == "forbidden_call"
+
+    map_payload = "tmpl = '{x.__class__}'\n__return__ = tmpl.format_map({'x': 5})\n"
+    assert asyncio.run(backend.run_code(map_payload)).error_code == "forbidden_call"
 
 
 def test_pyfluent_validate_code_semantic_warnings(monkeypatch):

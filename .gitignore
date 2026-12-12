@@ -26,6 +26,7 @@ models/**/*.inp
 models/text-to-cae-milling-3d/result_mesh.json
 models/text-to-cae-cutting/
 **/__pycache__/
+.pytest_cache/
 *.pyc
 *.log
 .venv-pyaedt/
@@ -65,3 +66,6 @@ MCP/**/mcp.log
 # Peridigm reusable verification/export scripts are source, not runtime artifacts.
 !MCP/Peridigm/scripts/
 !MCP/Peridigm/scripts/**
+
+# PeriPilot executor tests classify real Peridigm logs kept as fixtures
+!apps/PeriPilot/backend/tests/data/logs/*.log

@@ -1,0 +1,60 @@
+{
+  "case": "90-degree elbow, steady incompressible water teaching benchmark",
+  "authority": "Template only. Confirm the current user request or explicit delegation before selecting parameters and modifying Fluent.",
+  "units": "SI: m, kg, s, Pa",
+  "geometry": {
+    "diameter_m": 0.02,
+    "bend_radius_m": 0.06,
+    "bend_angle_deg": 90,
+    "inlet_length_m": 0.6,
+    "outlet_length_m": 0.4,
+    "fluid_volume_only": true
+  },
+  "physics": {
+    "temperature_K": 293.15,
+    "density_kg_m3": 998.2,
+    "viscosity_Pa_s": 0.001003,
+    "inlet_velocity_m_s": 0.025,
+    "outlet_gauge_pressure_Pa": 0.0,
+    "operating_pressure_Pa": 101325.0,
+    "viscous_model": "laminar",
+    "wall": "stationary no-slip",
+    "energy": false,
+    "gravity": false,
+    "time": "steady"
+  },
+  "meshes": {
+    "coarse": {
+      "side": 8,
+      "radial": 6,
+      "inlet_layers": 120,
+      "bend_layers": 40,
+      "outlet_layers": 80
+    },
+    "fine": {
+      "side": 12,
+      "radial": 9,
+      "inlet_layers": 180,
+      "bend_layers": 60,
+      "outlet_layers": 120
+    },
+    "square_ratio": 0.4,
+    "topology": "five-block conformal O-grid swept hexahedra",
+    "anisotropy_justification": "Long laminar straight sections have weak streamwise gradients. Both cross-stream and streamwise resolution are refined by 1.5. Native quality and volume gates are mandatory."
+  },
+  "acceptance": {
+    "negative_volumes": 0,
+    "mesh_check_errors": 0,
+    "min_orthogonal_quality": 0.15,
+    "max_skewness": 0.85,
+    "mass_imbalance_percent": 0.1,
+    "scaled_residual_target": 1e-07,
+    "dp_monitor_change_percent": 0.2
+  },
+  "comparison_scope": "Two levels quantify sensitivity, not GCI or demonstrated asymptotic mesh independence.",
+  "pressure_drop_definitions": {
+    "full_pipe": "area-average inlet minus outlet static pressure",
+    "elbow": "area-average static pressure at x=0 minus y=0.06, excluding straight-leg friction; not fully recovered irreversible elbow loss",
+    "total_pressure_loss": "mass-weighted inlet minus outlet total pressure"
+  }
+}

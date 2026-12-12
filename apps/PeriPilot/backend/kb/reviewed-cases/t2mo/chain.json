@@ -1,0 +1,68 @@
+{
+ "spec_id": "t2mo",
+ "revision": 1,
+ "parent_revision": null,
+ "spec_hash": "db1880600c1132d08cde53e3434ebc03149c00c983d4a98b8db9e2f9b0457042",
+ "input_hash": "da4cac8856a6f136ee454ad979e244388b6fc6fc1e37c1c15e65ce87cf3bf783",
+ "input_files": {
+  "input.yaml": "9cee8557bf299f0cc78b3790eb099f5fea378be87c34de67c5123fe472b1e67a",
+  "ns_bottom.txt": "a98775c6c8a470e4ac0b1a781457f0c5abaaf6c9cc65e992e469d48933c64c52",
+  "ns_top.txt": "3e12aa5020ba1dd0113ba22f72842c9ad56634680b7bb9584328d04d501fad57",
+  "points.txt": "6b6c7d7bdd7f2ab01a423003d78d28a084c09b6505f940af51c56f0ab6424043"
+ },
+ "checks_all_required_pass": true,
+ "exe": "/workspace/peridigm-tools/peridigm/bin/Peridigm",
+ "exe_sha256": "980306442dd9bc8df65d3f6f56784166a8f0576836901cc1853eff658cfe1dfb",
+ "np": 2,
+ "run_id": "d20e452e4c0d9fde",
+ "log_sha256": "7e04ff76b57ce8d650869adfb3d9e4fa1941b027e004648745ae80b134d65baf",
+ "output_sha256": {
+  "out.e": "616a0fe5e1c58845a8bf586f7a2c34e76cad6e4f3b8e4570b049750948f24bed"
+ },
+ "output_data_sha256": "8ef57192a6a098e339f9820dbd6e4bc7da30b161a9fd91182e27a718718dce64",
+ "extractor": {
+  "qoi.py": "d70ae2708a47762061cc98f1ef4464f59374dd98d0d724a9b7ab5505f2ed209f",
+  "verifier.py": "2c990430c730a38a4878f055e44a44babf797bca2f9c7dce7a2bf38b56acae4d",
+  "bonds.py": "38d23d615fe587c6a49555991fe757fa14d333063ce95b778025b888d465b6db",
+  "exodus.py": "a4df5ea5437feae2188511029e0c8edff9b0921fa754ed73178f0cb6aa37d48d"
+ },
+ "qoi_sha256": "a9ba52fa391ad9806db232027e48be012a39a2168c8849f7d5ddbc882ca33bc7",
+ "verdict": "accepted",
+ "failed": [],
+ "unknown": [],
+ "wall_s": 7.249,
+ "solver": {
+  "peridigm_wallclock_s": 7.0,
+  "n_steps": 241,
+  "stable_dt": 8.64468e-08,
+  "dt": 6.91574e-08,
+  "version": "1.5.0 (Dev)"
+ },
+ "history": [
+  [
+   "submitted",
+   "2026-11-10T11:49:15+08:00"
+  ],
+  [
+   "running",
+   "2026-11-10T11:49:15+08:00"
+  ],
+  [
+   "solver_completed",
+   "2026-11-10T11:49:23+08:00"
+  ],
+  [
+   "extracted",
+   "2026-11-10T11:49:24+08:00"
+  ],
+  [
+   "verified",
+   "2026-11-10T11:49:38+08:00"
+  ],
+  [
+   "verified",
+   "2026-11-10T12:23:10+08:00"
+  ]
+ ],
+ "output_path": "/workspace/peridigm-agent/experiments/04-calibration-cases/store/runs/d20e452e4c0d9fde/out.e"
+}

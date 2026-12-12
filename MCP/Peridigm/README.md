@@ -4,6 +4,8 @@ An initial CAE-Agent-Hub agent workflow for Peridigm: progressive context comple
 
 **Status: prototype with two qualified profiles.** It does not generate arbitrary CAD, infer calibrated damage parameters, perform autonomous engineering certification, or embed a model service. See [architecture](ARCHITECTURE.md), [Skill](../../Skill/peridigm/peridigm-evidence-fracture/SKILL.md), and [demo provenance](DEMO.md).
 
+> Looking for the standalone Peridigm desktop agent workbench (multi-session chat, 8-block modular YAML convergence, ParaView-style 3D solid-cell viewport, and embedded P1 guardrails/evidence)? See [`apps/PeriPilot/`](../../apps/PeriPilot/README.md).
+
 ## View the demos first
 
 From the repository's `viewer/` directory, run `npm ci` and `npm run dev`, then open the printed address with:

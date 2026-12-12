@@ -1,4 +1,4 @@
-# Copyright (C) 2025 - 2026 ANSYS, Inc. and/or its affiliates.
+# Copyright (C) 2025 - 2026 Synopsys, Inc. and ANSYS, Inc. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 #
 #
@@ -364,6 +364,13 @@ print("PyVista configured for off-screen rendering.")
             help="Port number for HTTP transport (1-65535).",
         )
         parser.add_argument(
+            "--http-path",
+            dest="http_path",
+            default=None,
+            help="Path for HTTP transport. Defaults to FastMCP's own default (``/mcp``) "
+            "when not provided.",
+        )
+        parser.add_argument(
             "--cors-origins",
             dest="cors_origins",
             default=None,
@@ -396,6 +403,7 @@ print("PyVista configured for off-screen rendering.")
                     transport="http",
                     host=args.http_host,
                     port=args.http_port,
+                    path=args.http_path,
                     middleware=middleware,
                 )
             )

@@ -9,7 +9,6 @@ classifiers = [
   "Intended Audience :: Developers",
   "Intended Audience :: Science/Research",
   "Operating System :: OS Independent",
-  "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
   "Programming Language :: Python :: 3.14",
   "Topic :: Scientific/Engineering :: Information Analysis",
@@ -39,35 +38,42 @@ license-files = ["LICENSE"]
 maintainers = [{name = "Synopsys, Inc. and ANSYS, Inc.", email = "pyansys-core@synopsys.com"}]
 name = "ansys-aedt-mcp"
 readme = "README.md"
-requires-python = ">=3.12,<4"
-version = "0.1.dev0"
+requires-python = ">=3.13,<3.15"
+version = "0.3.dev0"
 
 dependencies = [
-  "pyaedt>=1.3.0",
+  "pyaedt[graphics]>=1.3.0",
   "ansys-common-mcp>=0.3.3",
-  "ansys-tools-visualization-interface",
-  "pyvista[io]>=0.38.0,<0.49",
-  "matplotlib>=3.11.1",
-  "vtk>=9.0,<9.8",
-  "typer==0.27.1",
-  "pillow"
+  "typer==0.27.3",
 ]
 
 [dependency-groups]
+desktop = [
+  "flet>=0.28",
+  "flet-cli>=0.28",
+  "packaging",
+  "pillow",
+  "pystray>=0.19.5",
+  "pyinstaller>=6.0",
+  "pyyaml",
+]
 doc = [
-  "ansys-sphinx-theme[autoapi,changelog]==1.10.0",
-  "numpydoc==1.10.0",
-  "sphinx-autodoc-typehints==3.13.4",
+  "ansys-sphinx-theme[autoapi,changelog]==1.12.1",
+  "Sphinx>=7.1.0",
+  "numpydoc==1.11.0",
+  "sphinx-autodoc-typehints==3.17.5",
   "sphinx-copybutton==0.5.2",
   "sphinx-design==0.7.0",
   "sphinx-notfound-page==1.1.0",
   "sphinxcontrib-video==0.4.2",
 ]
 tests = [
-  "pytest==9.1.1",
-  "pytest-asyncio==1.4.0",
+  "flet>=0.28",
+  "pystray>=0.19.5",
+  "pytest==9.2.0",
+  "pytest-asyncio==1.4.1.post1",
   "pytest-cov==7.1.0",
-  "pytest-mock==3.15.1",
+  "pytest-mock==3.17.0",
   "pytest-timeout==2.4.0",
 ]
 
@@ -116,7 +122,7 @@ explicit_package_bases = true
 ignore_missing_imports = true
 mypy_path = "src"
 namespace_packages = true
-python_version = "3.14"
+python_version = "3.13"
 warn_unused_configs = true
 
 [tool.pytest.ini_options]

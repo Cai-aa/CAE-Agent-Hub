@@ -1,0 +1,4 @@
+interface:
+  display_name: "Fluent 弯管水流基准与复核"
+  short_description: "通过 PyFluent MCP 完成弯管水流建模、两级网格求解与守恒复核"
+  default_prompt: "使用 $fluent-elbow-water-benchmark 完成90°弯管常温水稳态层流基准，回读软件状态并交付守恒、动量与网格敏感性总结报告。"

@@ -1,4 +1,4 @@
-# Copyright (C) 2025 - 2026 ANSYS, Inc. and/or its affiliates.
+# Copyright (C) 2025 - 2026 Synopsys, Inc. and ANSYS, Inc. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 #
 #
@@ -120,36 +120,36 @@ class TestMapdlIntegration:
         assert "version" in data["connection"]
         assert data["connection"]["status"] == "Running"
 
-    def test_real_run_command(self, real_context):
+    async def test_real_run_command(self, real_context):
         """Test running a MAPDL command with a real connection."""
         # Use a safe command that doesn't affect the model
         command = "/INQUIRE,RELEASE"
-        result = run_mapdl_command(real_context, command)
+        result = await run_mapdl_command(real_context, command)
 
         assert isinstance(result, ToolResult)
         assert "MAPDL command executed successfully" in result.content[0].text
 
-    def test_real_prep7_workflow(self, real_context):
+    async def test_real_prep7_workflow(self, real_context):
         """Test a basic PREP7 workflow with real MAPDL."""
         # Clear any existing model
-        run_mapdl_command(real_context, "/CLEAR")
+        await run_mapdl_command(real_context, "/CLEAR")
 
         # Enter preprocessor
-        result = run_mapdl_command(real_context, "/PREP7")
+        result = await run_mapdl_command(real_context, "/PREP7")
         assert "executed successfully" in result.content[0].text
 
         # Define element type
-        result = run_mapdl_command(real_context, "ET,1,SOLID185")
+        result = await run_mapdl_command(real_context, "ET,1,SOLID185")
         assert "executed successfully" in result.content[0].text
 
         # Define material property
-        result = run_mapdl_command(real_context, "MP,EX,1,200E9")
+        result = await run_mapdl_command(real_context, "MP,EX,1,200E9")
         assert "executed successfully" in result.content[0].text
 
-    def test_real_run_multiple_mapdl_commands(self, real_context):
+    async def test_real_run_multiple_mapdl_commands(self, real_context):
         """Test running multiple commands with real MAPDL."""
         # Clear any existing model
-        run_mapdl_command(real_context, "/CLEAR")
+        await run_mapdl_command(real_context, "/CLEAR")
 
         # Run multiple commands
         commands = [
@@ -159,16 +159,16 @@ class TestMapdlIntegration:
             "MP,PRXY,1,0.3",
         ]
 
-        result = run_multiple_mapdl_commands(real_context, commands)
+        result = await run_multiple_mapdl_commands(real_context, commands)
 
         assert isinstance(result, ToolResult)
         assert "Successfully executed 4 MAPDL commands" in result.content[1].text
         assert all(cmd in result.content[1].text for cmd in commands)
 
-    def test_real_run_multiple_mapdl_commands_with_geometry(self, real_context):
+    async def test_real_run_multiple_mapdl_commands_with_geometry(self, real_context):
         """Test running multiple commands to create simple geometry."""
         # Clear any existing model
-        run_mapdl_command(real_context, "/CLEAR")
+        await run_mapdl_command(real_context, "/CLEAR")
 
         # Create a simple block using multiple commands
         commands = [
@@ -179,21 +179,21 @@ class TestMapdlIntegration:
             "BLC4,0,0,1,1,1",  # Create a block
         ]
 
-        result = run_multiple_mapdl_commands(real_context, commands)
+        result = await run_multiple_mapdl_commands(real_context, commands)
 
         assert "Successfully executed 5 MAPDL commands" in result.content[1].text
         assert "BLC4,0,0,1,1,1" in result.content[1].text
 
-    def test_real_run_multiple_mapdl_commands_empty_list(self, real_context):
+    async def test_real_run_multiple_mapdl_commands_empty_list(self, real_context):
         """Test error handling with empty command list."""
-        result = run_multiple_mapdl_commands(real_context, [])
+        result = await run_multiple_mapdl_commands(real_context, [])
 
         assert "No commands provided" in result.content[0].text
 
-    def test_real_run_multiple_mapdl_commands_vs_single(self, real_context):
+    async def test_real_run_multiple_mapdl_commands_vs_single(self, real_context):
         """Compare run_multiple_mapdl_commands with sequential single commands."""
         # Clear any existing model
-        run_mapdl_command(real_context, "/CLEAR")
+        await run_mapdl_command(real_context, "/CLEAR")
 
         commands = [
             "/PREP7",
@@ -202,39 +202,39 @@ class TestMapdlIntegration:
         ]
 
         # Test multiple commands
-        result_multi = run_multiple_mapdl_commands(real_context, commands)
+        result_multi = await run_multiple_mapdl_commands(real_context, commands)
         assert "Successfully executed 3 MAPDL commands" in result_multi.content[1].text
 
         # Clear and test single commands
-        run_mapdl_command(real_context, "/CLEAR")
+        await run_mapdl_command(real_context, "/CLEAR")
 
         results_single = []
         for cmd in commands:
-            result = run_mapdl_command(real_context, cmd)
+            result = await run_mapdl_command(real_context, cmd)
             results_single.append(result)
             assert "executed successfully" in result.content[0].text
 
         # Both approaches should work successfully
         assert len(results_single) == 3
 
-    def test_multiple_commands_large_batch(self, real_context, mapdl):
+    async def test_multiple_commands_large_batch(self, real_context, mapdl):
         """Test running a large batch of commands."""
         # Clear model
-        run_mapdl_command(real_context, "/CLEAR")
-        run_mapdl_command(real_context, "/PREP7")
+        await run_mapdl_command(real_context, "/CLEAR")
+        await run_mapdl_command(real_context, "/PREP7")
 
         # Create many keypoints
         commands = [f"K,{i},{i * 0.1},{i * 0.1},{i * 0.1}" for i in range(1, 51)]
 
-        result = run_multiple_mapdl_commands(real_context, commands)
+        result = await run_multiple_mapdl_commands(real_context, commands)
 
         assert "Successfully executed 50 MAPDL commands" in result.content[1].text
 
         assert mapdl.geometry.get_keypoints(return_as_array=True).shape[0] == 50
 
-    def test_multiple_commands_with_comments(self, real_context, mapdl):
+    async def test_multiple_commands_with_comments(self, real_context, mapdl):
         """Test running multiple commands including comments."""
-        run_mapdl_command(real_context, "/CLEAR")
+        await run_mapdl_command(real_context, "/CLEAR")
 
         commands = [
             "/COM, Starting material definition",
@@ -246,7 +246,7 @@ class TestMapdlIntegration:
             "MP,PRXY,1,0.3",
         ]
 
-        result = run_multiple_mapdl_commands(real_context, commands)
+        result = await run_multiple_mapdl_commands(real_context, commands)
 
         assert "Successfully executed 7 MAPDL commands" in result.content[1].text
 
@@ -255,9 +255,9 @@ class TestMapdlIntegration:
         assert np.allclose(mapdl.get_value("EX", 1), 200e9)
         assert np.allclose(mapdl.get_value("PRXY", 1), 0.3)
 
-    def test_multiple_commands_error_handling(self, real_context):
+    async def test_multiple_commands_error_handling(self, real_context):
         """Test error handling with invalid commands."""
-        run_mapdl_command(real_context, "/CLEAR")
+        await run_mapdl_command(real_context, "/CLEAR")
 
         # Include an invalid command
         commands = [
@@ -266,7 +266,7 @@ class TestMapdlIntegration:
             "INVALID_MAPDL_COMMAND_XYZ",  # This should cause an error
         ]
 
-        result = run_multiple_mapdl_commands(real_context, commands)
+        result = await run_multiple_mapdl_commands(real_context, commands)
 
         # Should get error message
         assert isinstance(result, ToolResult)
@@ -278,26 +278,26 @@ class TestMapdlIntegration:
             or "error" in msg.lower()
         )
 
-    def test_multiple_commands_performance(self, real_context):
+    async def test_multiple_commands_performance(self, real_context):
         """Test that multiple commands are faster than sequential single commands."""
 
-        run_mapdl_command(real_context, "/CLEAR")
+        await run_mapdl_command(real_context, "/CLEAR")
 
         commands = ["/PREP7", "ET,1,SOLID185", "MP,EX,1,200E9", "MP,PRXY,1,0.3"]
 
         # Time multiple commands approach
         start_multi = time.time()
-        result_multi = run_multiple_mapdl_commands(real_context, commands)
+        result_multi = await run_multiple_mapdl_commands(real_context, commands)
         time_multi = time.time() - start_multi
 
         assert "Successfully executed 4 MAPDL commands" in result_multi.content[1].text
 
         # Clear and time single commands approach
-        run_mapdl_command(real_context, "/CLEAR")
+        await run_mapdl_command(real_context, "/CLEAR")
 
         start_single = time.time()
         for cmd in commands:
-            run_mapdl_command(real_context, cmd)
+            await run_mapdl_command(real_context, cmd)
         time_single = time.time() - start_single
 
         # Multiple commands should be at least as fast (usually faster)
@@ -345,8 +345,9 @@ class TestLaunchMapdlIntegration:
         context = MagicMock()
         context.request_context = MagicMock()
         context.request_context.lifespan_context = PyMAPDLAppContext(mapdl=None)
-        context.enable_components = AsyncMock()
-        context.disable_components = AsyncMock()
+        context.fastmcp = MagicMock()
+        context.fastmcp._cli_config = {}
+        context.send_notification = AsyncMock()
 
         return context
 
@@ -383,7 +384,7 @@ class TestLaunchMapdlIntegration:
             assert f"{mapdl.ip}:{mapdl.port}" in result.content[0].text
 
             # Execute a simple command
-            cmd_result = run_mapdl_command(clean_context, "/PREP7")
+            cmd_result = await run_mapdl_command(clean_context, "/PREP7")
             assert "MAPDL command executed successfully" in cmd_result.content[0].text
             assert mapdl.parameters.routine == "PREP7"
 

@@ -1,0 +1,161 @@
+{
+  "generated_at_Asia_Shanghai": "2026-10-18T15:16:20+08:00",
+  "audit_source": "Saved 2026-10-18 case/data reopened in an independent real Fluent 2026 R1 session via official PyFluent MCP; no new iterations or saved-case changes",
+  "gui_state": "GUI process command line points to 2026-10-17 fine/final.cas.h5; GUI settings were not read through this audit session",
+  "numerical_checks": {
+    "coarse": {
+      "iterations": 161,
+      "final_residuals_from_log": [
+        9.7673e-08,
+        6.5278e-11,
+        5.922e-10,
+        5.237e-11
+      ],
+      "native_converged_message": true,
+      "native_mass_imbalance_percent": 1.1390852899123727e-08,
+      "last20_dp_range_percent": 7.707484549102373e-07,
+      "solver_error_keyword_lines": [],
+      "native_readback_quantities_matching_saved_results": 8,
+      "no_sampled_outlet_backflow": true,
+      "bend_outer_minus_inner_pressure_Pa": 0.2993898871249998,
+      "bend_peak_transverse_u_over_R": -0.6487182082928435,
+      "csv_reconstructed_outlet_mass_deviation_percent": 0.04953222572885729,
+      "critical_file_sha256": {
+        "elbow90.msh": "9005e8553476374eb04c3c12264071e544c821e6f411dd68f1f1094e8de2379c",
+        "solved.cas.h5": "7644d269998d200466a2284d82adb9a9cb980e5bfcf705de36725c3732224efa",
+        "solved.dat.h5": "cd87701924784f99f0d876b846f9c5d0110dba16300412b08937912710edca50",
+        "fluent.trn": "aaeaa26e5be0efb010ee995bb918bd8614e920bb27bbc59e4a2094d39fd82a98",
+        "integral-monitors.out": "0dea9df3a05a886ffb1ee37e087b6f315b695272e5ba9c39b4f89111573ce07a",
+        "ports.csv": "293fb32cf17cb4a4df85c0d7cc1297b5f81712c93ca25db4d78a0a354855f57f",
+        "walls.csv": "7bfff3c083538410841a40eeedecbd8bb32baef21fcc6544e3c807ab20c321a8",
+        "midplane.csv": "48c85d5a74df7a9eb2c7f38f05f9c2b71a9ee986a8f4ab793bd15e17c86c064f"
+      }
+    },
+    "fine": {
+      "iterations": 157,
+      "final_residuals_from_log": [
+        9.242e-08,
+        4.6314e-11,
+        3.4479e-10,
+        2.9882e-11
+      ],
+      "native_converged_message": true,
+      "native_mass_imbalance_percent": 4.862278654634637e-09,
+      "last20_dp_range_percent": 7.233821349331056e-07,
+      "solver_error_keyword_lines": [],
+      "native_readback_quantities_matching_saved_results": 12,
+      "no_sampled_outlet_backflow": true,
+      "bend_outer_minus_inner_pressure_Pa": 0.3058685813333335,
+      "bend_peak_transverse_u_over_R": -0.6327650751049019,
+      "csv_reconstructed_outlet_mass_deviation_percent": 0.02835057723120108,
+      "critical_file_sha256": {
+        "elbow90.msh": "21c4f5591745d0d2188ff064eecbbf348c7acaac437d35747664ff1182e5fe7f",
+        "solved.cas.h5": "d792336139f541f8b0e33369a54b8fad60f93a498a6d6d31d74aab30799cd2c8",
+        "solved.dat.h5": "edc12095f8befff45930a7dd9b53dbc441358a319a01a6d371d67bb9039d2168",
+        "fluent.trn": "bff081a4dbe147de6ee5ed58087f48b6a722c290879bb8f7550961558c5cb374",
+        "integral-monitors.out": "f0d4bad86a7a7d70b406cda994cf87774e4f94cebf78870d26e896910b1f4c63",
+        "ports.csv": "35ab1ec27d941ec583868c6b03d47c94abaef36d0dabd47b6cab3159dc9d5b1b",
+        "walls.csv": "6b8bc854e4bf6480a1a97881750e7f5119ed822b0b747fc5f7f598691e0721fb",
+        "midplane.csv": "02afbf33d2742b27009cbe2fa501694ae510a6b32764cc56b0e71359377f2e5e",
+        "final.cas.h5": "a04026baf1c82287f0d73b87560337216f26248a6b3453e7c690f9487805b2da",
+        "final.dat.h5": "c68b0382e0cadb082ae7bede48c49a0cb0c6c65988d8991ed4980477ce966fbd"
+      }
+    }
+  },
+  "native_balance": {
+    "coarse": {
+      "pressure_force_fluid_to_wall_N": [
+        0.00064188084,
+        -0.00065405253,
+        8.4073254e-13
+      ],
+      "native_viscous_force_fluid_to_wall_N": [
+        0.0004700458,
+        0.00040077227,
+        -7.1662405e-13
+      ],
+      "native_total_force_fluid_to_wall_N": [
+        0.0011119266,
+        -0.00025328025,
+        1.2410849e-13
+      ],
+      "pressure_force_at_ports_on_fluid_N": [
+        0.0009179221335622293,
+        -0.0,
+        0.0
+      ],
+      "outward_momentum_flux_from_native_mass_averages_N": [
+        -0.0001949013332330014,
+        0.00025516906663221295,
+        -2.3382709586296102e-12
+      ],
+      "partial_momentum_residual_without_port_viscous_traction_N": [
+        8.968667952306028e-07,
+        -1.8888166322129354e-06,
+        2.2141624686296104e-12
+      ],
+      "partial_relative_residual_percent_of_momentum": 0.6512014088905513,
+      "verdict": "Partial balance quantified; strict full momentum closure NOT established",
+      "missing": "Open-port viscous traction and discrete consistency audit",
+      "mechanical_loss_power_W": 2.0496664879143077e-05
+    },
+    "fine": {
+      "pressure_force_fluid_to_wall_N": [
+        0.00064662551,
+        -0.00065834534,
+        8.6009017e-13
+      ],
+      "native_viscous_force_fluid_to_wall_N": [
+        0.00046899484,
+        0.00040210382,
+        -7.2596185e-13
+      ],
+      "native_total_force_fluid_to_wall_N": [
+        0.0011156204,
+        -0.00025624151,
+        1.3412832e-13
+      ],
+      "pressure_force_at_ports_on_fluid_N": [
+        0.0009190536958033462,
+        -0.0,
+        0.0
+      ],
+      "outward_momentum_flux_from_native_mass_averages_N": [
+        -0.0001956058952602164,
+        0.0002571510067415461,
+        -2.616544742474676e-12
+      ],
+      "partial_momentum_residual_without_port_viscous_traction_N": [
+        -9.608089364374116e-07,
+        -9.094967415460638e-07,
+        2.482416422474676e-12
+      ],
+      "partial_relative_residual_percent_of_momentum": 0.4094822221536825,
+      "verdict": "Partial balance quantified; strict full momentum closure NOT established",
+      "missing": "Open-port viscous traction and discrete consistency audit",
+      "mechanical_loss_power_W": 2.054173318140088e-05
+    }
+  },
+  "reference_values_readback_coarse": {
+    "area": 1,
+    "density": 1.225,
+    "enthalpy": 0,
+    "length": 1,
+    "pressure": 0,
+    "temperature": 288.16,
+    "yplus": 300,
+    "velocity": 1,
+    "viscosity": 1.7894e-05,
+    "ratio_of_specific_heats": 1.4,
+    "zone": "water-fluid"
+  },
+  "verdicts": {
+    "convergence_and_native_mass_conservation": "verified",
+    "native_saved_solution_reopen_and_integrals": "verified",
+    "full_momentum_closure": "not yet established; open-port viscous traction and flux consistency missing",
+    "thermal_energy_balance": "not applicable to the disabled energy equation",
+    "full_mechanical_energy_closure": "not established; positive loss power is a trend check only",
+    "asymptotic_mesh_independence": "not established from current two-grid results",
+    "experimental_or_independent_benchmark_validation": "not performed"
+  }
+}

@@ -1,0 +1,200 @@
+{
+ "spec_id": "t2mo",
+ "revision": 1,
+ "parent_revision": null,
+ "status": "frozen",
+ "profile": "P1-LPS-critical-stretch",
+ "frozen_hash": "db1880600c1132d08cde53e3434ebc03149c00c983d4a98b8db9e2f9b0457042",
+ "protected": {
+  "geometry": {
+   "type": {
+    "value": "box",
+    "source": "user",
+    "status": "confirmed"
+   },
+   "Lx": {
+    "value": 0.05,
+    "source": "user",
+    "status": "confirmed",
+    "unit": "m",
+    "note": "M&O: 50 mm"
+   },
+   "Ly": {
+    "value": 0.054,
+    "source": "user",
+    "status": "confirmed",
+    "unit": "m",
+    "note": "50 mm plate + 2 mm grip layer outside each edge (M&O: 3 rows of dx = delta outside)"
+   },
+   "Lz": {
+    "value": 0.0015,
+    "source": "user",
+    "status": "confirmed",
+    "unit": "m",
+    "note": "3 layers of h (M&O: 2D, thickness dx)"
+   }
+  },
+  "precrack": {
+   "value": {
+    "x0": 0.01995,
+    "y0": 0.027,
+    "length": 0.0101,
+    "normal": "y"
+   },
+   "source": "user",
+   "status": "confirmed",
+   "unit": "m",
+   "note": "M&O: central crack 10 mm; ends moved 0.05 mm outward off lattice ties (see README)"
+  },
+  "material": {
+   "rho": {
+    "value": 8000.0,
+    "source": "user",
+    "status": "confirmed",
+    "unit": "kg/m3",
+    "note": "M&O 9.2"
+   },
+   "E": {
+    "value": 192000000000.0,
+    "source": "user",
+    "status": "confirmed",
+    "unit": "Pa",
+    "note": "M&O 9.2"
+   },
+   "nu": {
+    "value": 0.3333333333333333,
+    "source": "user",
+    "status": "confirmed",
+    "note": "M&O 2D bond-based implies 1/3"
+   },
+   "G0": {
+    "value": 82900.0,
+    "source": "user",
+    "status": "confirmed",
+    "unit": "J/m2",
+    "note": "back-computed: G0 = 9 E delta s0^2/(4 pi), M&O 2D s0 = 0.04472, delta = 0.3015 mm"
+   }
+  },
+  "model": {
+   "constitutive": {
+    "value": "lps_elastic",
+    "source": "user",
+    "status": "confirmed"
+   },
+   "influence": {
+    "value": "one",
+    "source": "user",
+    "status": "confirmed"
+   },
+   "damage": {
+    "value": "critical_stretch",
+    "source": "user",
+    "status": "confirmed"
+   },
+   "horizon": {
+    "value": 0.0015075,
+    "source": "user",
+    "status": "confirmed",
+    "unit": "m",
+    "note": "3.015 h (M&O ratio)"
+   },
+   "s0": {
+    "value": 0.015175691667718526,
+    "source": "derived",
+    "status": "assumed",
+    "rule": "R-CAL-01",
+    "unit": "1",
+    "note": "s0 = sqrt(G0 / ((3*mu + (3/4)**4 * (K - 5*mu/3)) * delta))"
+   }
+  },
+  "loading": [
+   {
+    "value": {
+     "name": "top",
+     "region": "y >= 0.052",
+     "type": "velocity",
+     "dir": "y",
+     "value": 20.0
+    },
+    "source": "user",
+    "status": "confirmed",
+    "note": "m/s, M&O"
+   },
+   {
+    "value": {
+     "name": "bottom",
+     "region": "y <= 0.002",
+     "type": "velocity",
+     "dir": "y",
+     "value": -20.0
+    },
+    "source": "user",
+    "status": "confirmed",
+    "note": "m/s, M&O"
+   }
+  ],
+  "constraints": [],
+  "qoi": {
+   "value": [
+    "crack_initiation_time",
+    "crack_tip_history",
+    "crack_path",
+    "damage_field"
+   ],
+   "source": "user",
+   "status": "confirmed"
+  },
+  "acceptance": {
+   "value": {
+    "damage_reconstruction": true
+   },
+   "source": "user",
+   "status": "confirmed"
+  }
+ },
+ "numerics": {
+  "h": {
+   "value": 0.0005,
+   "source": "user",
+   "status": "confirmed",
+   "unit": "m",
+   "note": "M&O dx = 0.1 mm, coarsened 5x (3D)"
+  },
+  "dt_safety": {
+   "value": 0.8,
+   "source": "profile_default",
+   "status": "confirmed"
+  },
+  "dt_fixed": {
+   "value": null,
+   "source": "profile_default",
+   "status": "confirmed"
+  },
+  "t_final": {
+   "value": 1.6707e-05,
+   "source": "user",
+   "status": "confirmed",
+   "unit": "s",
+   "note": "M&O: 1250 steps x 1.3366e-8 s"
+  },
+  "output_every": {
+   "value": 1,
+   "source": "profile_default",
+   "status": "confirmed",
+   "note": "every step: damage reconstruction"
+  }
+ },
+ "env": {
+  "peridigm_build": {
+   "value": "980306442dd9bc8df65d3f6f56784166a8f0576836901cc1853eff658cfe1dfb",
+   "source": "profile_default",
+   "status": "confirmed",
+   "note": "WP0.1 build record"
+  },
+  "mpi_ranks": {
+   "value": 2,
+   "source": "user",
+   "status": "confirmed"
+  }
+ }
+}
