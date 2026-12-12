@@ -72,7 +72,7 @@ def parse_mxdat_log(log_path: Path | str) -> dict[str, Any]:
 
         # 分析总结块：检查错误数
         if "错误信息" in stripped:
-            m = re.search(r"错误信息\s+(\d+)", stripped)
+            m = re.search(r"错误信息[\s:：]+(\d+)", stripped)
             if m:
                 result["error_count"] = int(m.group(1))
                 result["analysis_summary_seen"] = True

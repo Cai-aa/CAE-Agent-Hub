@@ -379,9 +379,12 @@ def mxsim_validate_mx_file(mx_file: str) -> dict[str, Any]:
         warnings.append("未找到 *spc（边界条件）定义。")
     if not info["has_cload"] and "*static" in content.lower():
         warnings.append("静力分析但未找到 *cload（载荷）定义。可能是等效位移加载。")
+    analysis_type_lower = (info["analysis_type"] or "").lower()
     if not info["element_types"]:
         warnings.append("未识别到任何单元类型定义。")
-    elif "D3T4" in info["element_types"] and "type = modes" in info["analysis_type"]:
+    elif "D3T4" in info["element_types"] and (
+        "type = modes" in analysis_type_lower or "type=modes" in analysis_type_lower
+    ):
         warnings.append(
             "模态分析使用 D3T4（一阶四面体）。建议升级到 D3T10（二阶）"
             "以提高精度（频率误差通常减少 10%）。"
@@ -433,7 +436,7 @@ def mxsim_check_prerequisites() -> dict[str, Any]:
         # gmsh 版本需要通过特定 API 获取
         try:
             result["gmsh"]["version"] = gmsh.model.get("GMSH_API_VERSION")
-        except:
+        except Exception:
             result["gmsh"]["version"] = "unknown"
         result["gmsh"]["note"] = "gmsh Python 模块可用，可进行 STEP 导入和网格生成"
     except ImportError:

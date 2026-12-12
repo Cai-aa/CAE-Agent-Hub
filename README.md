@@ -94,6 +94,7 @@ Choose an adapter by application. Each README covers installation, client config
 | [CST Studio Suite](MCP/CST) | EM modeling, solving, 1D results, and Touchstone export |
 | [HyperWorks](MCP/HyperWorks) | HyperMesh sessions, entity inspection, and solver jobs |
 | [CalculiX](MCP/CalculiX) | Open-source FEM, modal analysis, and sizing optimization |
+| [MxSim.Mechanical](MCP/MxSim) | Headless implicit FEM (`.mx` input validation, solving, `.msg`/`.pch` postprocessing, and gmsh TET10 meshing) |
 | [LAMMPS](MCP/LAMMPS) | Molecular dynamics input execution and job evidence |
 | [OVITO](MCP/OVITO) | Scripted atomistic postprocessing and visualization |
 | [FreeCAD → Elmer → ParaView](MCP/FEP-Agent-Hub) | An open-source CAD, mesh, solve, and postprocessing chain |
@@ -242,6 +243,7 @@ CAE-Agent-Hub/
     FEP-Agent-Hub/
     HyperWorks/
     LAMMPS/
+    MxSim/
     OVITO/
     Ansys/
       AEDT MCP/

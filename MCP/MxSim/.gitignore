@@ -1,0 +1,22 @@
+.env
+.venv/
+.venv-*/
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+.pytest_cache/
+*.log
+
+# MxSim solver and runtime outputs
+runs/
+mxsim_runs/
+*.mxdat
+*.msg
+*.sta
+*.echo
+*.mxdb
+*.mxdb0
+*.pch
+*_stdout.txt
+*.mxproj

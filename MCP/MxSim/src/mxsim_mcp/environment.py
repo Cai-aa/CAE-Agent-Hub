@@ -99,7 +99,7 @@ def _probe_version(solver_exe: Path) -> dict[str, Any]:
                     result["license_days"] = int(p)
                     break
 
-        # MAC 地址行: "MAC地址验证通过，匹配项：749779b6263d"
+        # MAC 地址行: "MAC地址验证通过，匹配项：<mac_address>"
         if "MAC" in line and "匹配" in line and not result["license_mac"]:
             parts = line.split("：")
             if len(parts) >= 2:

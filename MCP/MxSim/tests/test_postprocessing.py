@@ -1,5 +1,7 @@
 """postprocessing 模块单元测试。"""
+import os
 import sys
+import tempfile
 from pathlib import Path
 import pytest
 
@@ -14,14 +16,19 @@ from mxsim_mcp.postprocessing import (
     format_result_summary,
 )
 
-REAL_MSG = Path(__file__).resolve().parents[3] / "mxsim_mcp" / "MCP" / "MxSim" / "tests" / "fixtures" / "sample.msg"
 
-# 也检查实际运行的 msg 文件（如果存在）
-REAL_RUN_MSG = None
-import glob as _glob
-_cands = _glob.glob(r"C:\Users\christurbo\AppData\Local\Temp\mxsim_cantilever_*\cantilever.msg")
-if _cands:
-    REAL_RUN_MSG = Path(sorted(_cands)[-1])
+def _find_real_run_msg() -> Path | None:
+    """按环境变量或系统临时目录查找实际悬臂梁求解产生的 .msg 文件。"""
+    env_msg = os.environ.get("MXSIM_TEST_CANTILEVER_MSG", "").strip()
+    if env_msg:
+        p = Path(env_msg)
+        return p if p.exists() else None
+    temp_dir = Path(tempfile.gettempdir())
+    cands = sorted(temp_dir.glob("mxsim_cantilever_*/cantilever.msg"))
+    return cands[-1] if cands else None
+
+
+REAL_RUN_MSG = _find_real_run_msg()
 
 
 def test_parse_mxdat_log_real(tmp_path):
@@ -89,7 +96,7 @@ def test_parse_sta_synthetic(tmp_path):
 
 
 def test_parse_mxdat_synthetic(tmp_path):
-    """测试合成日志解析。"""
+    """测试合成日志解析（含分析总结块）。"""
     log = tmp_path / "test.mxdat"
     log.write_text(
         "**  version  2.0.3.0  **\n"
@@ -97,15 +104,33 @@ def test_parse_mxdat_synthetic(tmp_path):
         "处理器核数：16\n"
         "SUBCASE 1 LINEAR STATIC\n"
         " STEP 1 LOAD FACTOR = 1.000\n"
-        " COMPLETED SUBCASE 1\n",
+        "分析总结\n"
+        "  错误信息   0\n",
         encoding="utf-8",
     )
     result = parse_mxdat_log(log)
     assert result["version"] == "2.0.3.0"
     assert result["license_days"] == 210
     assert result["hardware"]["cpu_cores"] == 16
+    assert result["analysis_summary_seen"] is True
+    assert result["error_count"] == 0
     assert result["completed"] is True
     assert result["errors"] == []
+
+
+def test_parse_mxdat_summary_nonzero_errors(tmp_path):
+    """分析总结块错误信息非零时，不应标记为 completed。"""
+    log = tmp_path / "err_summary.mxdat"
+    log.write_text(
+        "**  version  2.0.3.0  **\n"
+        "分析总结\n"
+        "  错误信息   2\n",
+        encoding="utf-8",
+    )
+    result = parse_mxdat_log(log)
+    assert result["analysis_summary_seen"] is True
+    assert result["error_count"] == 2
+    assert result["completed"] is False
 
 
 def test_parse_mxdat_with_error(tmp_path):

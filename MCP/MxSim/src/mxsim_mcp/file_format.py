@@ -289,8 +289,6 @@ def generate_cantilever_mx(params: CantileverParams | None = None) -> str:
 
     return "\n".join(lines)
 
-    return "\n".join(lines)
-
 
 def _write_id_list(lines: list[str], ids: list[int], per_row: int = 16) -> None:
     """将 ID 列表按每行 per_row 个写入。"""

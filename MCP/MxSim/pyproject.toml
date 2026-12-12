@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "mxsim-mcp"
 version = "0.1.0"
 description = "MCP server for MxSim.Mechanical FEM solver"
-requires-python = ">=3.8"
+requires-python = ">=3.10"
 dependencies = [
     "mcp[cli]>=1.0",
 ]

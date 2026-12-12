@@ -118,7 +118,7 @@ def _parse_progress(lines: list[str]) -> dict[str, Any]:
         # P7 修复：从「分析总结」块判断完成与错误数
         if "错误信息" in line:
             import re
-            m = re.search(r"错误信息\s+(\d+)", line)
+            m = re.search(r"错误信息[\s:：]+(\d+)", line)
             if m:
                 info["error_count"] = int(m.group(1))
                 info["analysis_summary_seen"] = True

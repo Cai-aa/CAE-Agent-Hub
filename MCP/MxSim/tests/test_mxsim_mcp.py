@@ -35,8 +35,6 @@ def test_detect_mxsim():
     else:
         print("  ⚠ 未找到 MxSim.Mechanical（继续其他测试）")
 
-    return result["found"]
-
 
 def test_generate_cantilever():
     """测试悬臂梁 .mx 文件生成"""
@@ -201,11 +199,9 @@ def test_gmsh_availability():
     try:
         import gmsh
         print(f"  ✓ gmsh 已安装")
-        return True
     except ImportError:
         print(f"  ⚠ gmsh 未安装（可选）")
         print(f"    安装: pip install gmsh")
-        return False
 
 
 def test_geometry_import():
@@ -242,6 +238,28 @@ def test_postprocessing():
         results = extract_results(tmpdir, "test")
         assert results["status"] in ["completed", "unknown", "failed"], "状态异常"
         print(f"    提取状态: {results['status']}")
+
+
+def test_server_validate_mx_missing_analysis():
+    """回归测试：.mx 缺少 *analysis 行时，mxsim_validate_mx_file 不应抛出 TypeError。"""
+    try:
+        from mxsim_mcp.server import mxsim_validate_mx_file
+    except RuntimeError:
+        return  # mcp 未安装时跳过
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        mx_path = Path(tmpdir) / "no_analysis.mx"
+        mx_path.write_text(
+            "*implicit_analysis\n"
+            '*element, type = D3T4, part = "BEAM-1", section = "Property_1"\n'
+            "  1, 1, 2, 3, 4\n"
+            "*end*\n",
+            encoding="utf-8",
+        )
+        result = mxsim_validate_mx_file(str(mx_path))
+        assert result["success"] is True
+        assert result["info"]["analysis_type"] is None
+        assert "D3T4" in result["info"]["element_types"]
 
 
 def run_all_tests():

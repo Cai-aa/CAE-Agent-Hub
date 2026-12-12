@@ -94,6 +94,7 @@ Re≈498；细网格全管静压降2.93381 Pa。<br>
 | [CST Studio Suite](MCP/CST) | 电磁建模、求解、1D结果与Touchstone导出 |
 | [HyperWorks](MCP/HyperWorks) | HyperMesh会话、实体检查与求解任务管理 |
 | [CalculiX](MCP/CalculiX) | 开源有限元、模态分析与尺寸优化 |
+| [MxSim.Mechanical](MCP/MxSim/README.zh-CN.md) | 无头隐式有限元求解（`.mx` 检查、求解、`.msg`/`.pch` 后处理与 gmsh TET10 网格） |
 | [LAMMPS](MCP/LAMMPS) | 分子动力学输入执行与作业证据 |
 | [OVITO](MCP/OVITO) | 原子尺度脚本后处理与可视化 |
 | [FreeCAD → Elmer → ParaView](MCP/FEP-Agent-Hub) | 开源建模、网格、求解与后处理链路 |
@@ -235,6 +236,7 @@ CAE-Agent-Hub/
     FEP-Agent-Hub/
     HyperWorks/
     LAMMPS/
+    MxSim/
     OVITO/
     Ansys/
       AEDT MCP/

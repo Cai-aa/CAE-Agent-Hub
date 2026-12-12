@@ -1,5 +1,7 @@
 # MxSim.Mechanical MCP
 
+**Language:** English | [中文](README.zh-CN.md)
+
 MCP server for [MxSim.Mechanical](https://www.mxsim.com) implicit FEM solver (v2.0.3.0+).  
 Connects Codex, Claude Code, Claude Desktop, and Cursor to MxSim's headless solver.
 
@@ -284,7 +286,7 @@ The `.mxdb` binary format contains field-name headers + 52 bytes/node of data.
 .\.venv\Scripts\python.exe -m pytest tests/ -v
 ```
 
-29 tests cover environment detection, `.mx` generation, analytical solutions, log and result parsing, and the modal-analysis checks.  
+Unit tests cover environment detection, `.mx` generation, analytical solutions, log and result parsing, and the modal-analysis checks.  
 Integration tests (actual solver) are skipped automatically if MxSim is not installed.
 
 ---
