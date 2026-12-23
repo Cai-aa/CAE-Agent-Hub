@@ -53,6 +53,13 @@ def test_unfinished_event_and_uncracked_body_add_requirements():
     assert assess(claim(value="cracked", finished=False, uncracked=True), p, budget=4)["verdict"] == "rejected"
 
 
+@pytest.mark.parametrize("a, verdict", [("nudge", "unresolved"), ("calibration", "unresolved"), ("time_step", "rejected"), ("spacing", "rejected"), ("longer", "rejected")])
+def test_what_a_contradiction_means_depends_on_the_change(a, verdict):
+    p, _ = table(**{k: "whole" if k == a else "broken" for k in ("nudge", "calibration", "time_step", "spacing", "longer")})
+    r = assess(claim(value="broken", finished=False, uncracked=True), p, budget=5)
+    assert r["verdict"] == verdict and r.get("unstable") == (a if verdict == "unresolved" else None)
+
+
 @pytest.mark.parametrize("out, through, done", [(4.5, False, True), (-5.3, False, False), (-7.5, True, True), (-.5, False, True)])
 def test_when_an_impact_is_over(out, through, done):
     assert finished_impact(20 if through or out > 0 else 5.4, out, through) is done

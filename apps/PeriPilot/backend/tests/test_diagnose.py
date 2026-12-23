@@ -56,6 +56,39 @@ def test_report_names_the_change_that_broke_the_conclusion():
     f = {"scene": "drop", "verdict": "accepted", "failed": [], "speed_in_m_s": 5.4, "speed_out_m_s": 1.0, "passed_through": False,
          "first_damage_s": 1e-5, "large_pieces": 2, "cracked_fraction": .06}
     r = dg.trust.assess(dg.claim(f), lambda a: {"outcome": "cracked" if a == "nudge" else "broken", "cracked_fraction": .05})
-    assert r["verdict"] == "rejected"
+    assert r["verdict"] == "unresolved" and r["unstable"] == "nudge"
     t = dg.text(dg.quantity(f), r)
-    assert "不可靠" in t and "错开" in t and "变了" in t
+    assert "无法确定" in t and "错开" in t and "变了" in t
+
+
+FACTS = {"scene": "drop", "verdict": "accepted", "failed": [], "speed_in_m_s": 5.4, "speed_out_m_s": 1.0, "passed_through": False,
+         "first_damage_s": 1e-5, "large_pieces": 1, "cracked_fraction": .09}
+
+
+def test_half_a_plate_crushed_is_not_called_whole():
+    from peripilot.explain import grade
+    assert grade(FACTS) == "cracked" and grade(FACTS | {"cracked_fraction": .48}) == "crushed"
+
+
+def test_a_stable_outcome_survives_an_unstable_number():
+    r = dg.trust.assess(dg.claim(FACTS), lambda a: {"outcome": "cracked", "cracked_fraction": .22 if a == "calibration" else .09}, 5)
+    assert r["verdict"] == "accepted" and r["parts"]["cracked_fraction"]["verdict"] == "unresolved" and len(r["actions"]) == 4
+    t = dg.text(dg.quantity(FACTS), r)
+    assert "不能给出一个数" in t and "9% 到 22%" in t
+
+
+def test_an_unfinished_run_is_replaced_by_the_longer_one_and_checked_again(parent):
+    name, s = parent
+    if name != "drop":
+        return
+    hurried = FACTS | {"speed_out_m_s": -1.6, "large_pieces": 2}
+    seen = []
+
+    def run(child):
+        seen.append(child["spec_id"])
+        assert dg.cs.value(child, "protected.model.horizon") == dg.cs.value(s, "protected.model.horizon")
+        return FACTS
+    r = dg.verify(s, hurried, run, 5)
+    assert r["verdict"] == "accepted" and r["case"].endswith("-longer") and len(r["earlier"]) == 1 and len(seen) == 5
+    assert "不够久" in dg.text(dg.quantity(hurried), r)
+    assert dg.verify(s, hurried, run, 1)["verdict"] == "rejected"           # no budget left to check the replacement

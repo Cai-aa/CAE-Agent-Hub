@@ -128,6 +128,8 @@ def impact_text(f: dict) -> str:
     elif f["large_pieces"] >= 2:
         L = [f"**碎了，裂成 {f['large_pieces']} 大块**，最大的一块占 {100 * f['largest_piece']:.0f}%，"
              f"裂缝和碎屑约占 {100 * f['small_fraction']:.0f}%。"]
+    elif f["cracked_fraction"] >= CRUSHED:
+        L = [f"**大片碎掉。** {what}上约 {100 * f['cracked_fraction']:.0f}% 的地方碎了，剩下的部分还连在一起。"]
     elif f["cracked_fraction"] > .005:
         L = [f"**裂了，但没有断开。** {what}上约 {100 * f['cracked_fraction']:.1f}% 的地方裂开或碎掉。"]
     else:
@@ -146,7 +148,12 @@ def impact_text(f: dict) -> str:
     return "\n".join(L)
 
 
-GRADE = {"none": "不裂", "slight": "只有轻微损伤", "cracked": "开裂或局部碎，但整体不断开", "broken": "断成几大块"}
+GRADE = {"none": "不裂", "slight": "只有轻微损伤", "cracked": "开裂或局部碎，但整体不断开", "crushed": "大片碎掉", "broken": "断成几大块"}
+
+
+# A plate with half of its area crushed is in one piece only on paper. The limit was set on 2026-12-23 after one such case
+# (9-13 % in four runs, 48 % in the fifth); it is a judgement, to be checked on the development cases.
+CRUSHED = 0.25
 
 
 def grade(f: dict) -> str:
@@ -154,6 +161,8 @@ def grade(f: dict) -> str:
         return "none"
     if f["large_pieces"] >= 2:
         return "broken"
+    if f["cracked_fraction"] >= CRUSHED:
+        return "crushed"
     return "cracked" if f["cracked_fraction"] > .005 else "slight"
 
 
@@ -176,7 +185,7 @@ def explain_pair(main: Path, worst: Path, png: Path) -> dict:
             order = list(GRADE)
             lo, hi = sorted((a, b), key=order.index)
             head = {"none": "**会不会裂，说不准。**", "slight": "**会有损伤，但裂得多厉害说不准。**",
-                    "cracked": "**会裂；会不会断成几块，说不准。**"}[lo]
+                    "cracked": "**会裂；会不会大片碎掉或断开，说不准。**", "crushed": "**会碎；会不会断成几大块，说不准。**"}[lo]
             rest = "- 按材料强度算：" + body.split("\n", 1)[0].replace("**", "") + "\n" + rest
         body = f"{head}\n\n**有多大把握：** {note}\n\n{rest}"
     else:

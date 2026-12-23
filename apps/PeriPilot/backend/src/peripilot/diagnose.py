@@ -141,24 +141,48 @@ def claim(f: dict) -> trust.Claim:
     return trust.Claim("result", quantity(f), f["verdict"] == "accepted", f["failed"], finished=done, uncracked=two)
 
 
+REFINE = ("longer", "time_step")        # a contradiction by these is mended by adopting the better run, physics unchanged
+ROUNDS = 2
+
+
 def verify(parent: dict, facts: dict, run: Callable[[dict], dict], budget: int = 5, tell: Callable[[str], None] = lambda s: None) -> dict:
-    """`run(frozen spec)` -> facts of the finished run (verdict included)."""
-    def probe(action: str):
-        try:
-            child = derive(parent, action)
-            tell(f"diagnostic: {action} ({child['spec_id']})")
-            with fixed_horizon(action):
-                f = run(child)
-        except PeriError as e:
-            tell(f"diagnostic {action} not available: {e}")
-            return None
-        return quantity(f) if f["verdict"] == "accepted" else None
-    return trust.assess(claim(facts), probe, budget)
+    """`run(frozen spec)` -> facts of the finished run (verdict included).
+
+    Bounded repair: if a longer or finer-in-time run contradicts the result, that run becomes the result and is checked in
+    turn, at most ROUNDS times and within the same budget. Only numerics change (`only_allowed`)."""
+    past, spent = [], 0
+    while True:
+        done: dict[str, tuple] = {}
+
+        def probe(action: str):
+            try:
+                child = derive(parent, action)
+                tell(f"diagnostic: {action} ({child['spec_id']})")
+                with fixed_horizon(action):
+                    f = run(child)
+            except PeriError as e:
+                tell(f"diagnostic {action} not available: {e}")
+                return None
+            done[action] = (child, f)
+            return quantity(f) if f["verdict"] == "accepted" else None
+
+        r = trust.assess(claim(facts), probe, budget - spent) | {"value": quantity(facts), "case": parent["spec_id"]}
+        spent += len(r["actions"])
+        by = r.get("parts", {}).get("outcome", {}).get("by")
+        if r["verdict"] != "rejected" or by not in REFINE or len(past) >= ROUNDS or spent >= budget:
+            return r | {"earlier": past}
+        past.append({k: r[k] for k in ("case", "value", "actions", "reason")} | {"replaced_with": by})
+        parent, facts = done[by]
+        tell(f"the result changes with {by}: it is replaced by {parent['spec_id']} and checked again")
 
 
 NAME = {"calibration": "换一种断裂标定", "nudge": "把另一物体的网格错开一点点", "time_step": "时间步减半", "longer": "时间延长一倍", "spacing": "网格加密"}
-OUTCOME = {"none": "不裂", "slight": "只有轻微损伤", "cracked": "开裂，但整体不断开", "broken": "断成几大块",
+OUTCOME = {"none": "不裂", "slight": "只有轻微损伤", "cracked": "开裂，但整体不断开", "crushed": "大片碎掉", "broken": "断成几大块",
            "splits": "裂成两半", "grows": "裂纹长了一段但没裂穿", "holds": "裂纹基本没动"}
+
+
+WHY = {"nudge": "只把网格挪动不到一个点距，结论就变了。这个挪动在物理上没有意义，说明结果碰运气，再算细一点也不能说明哪个对。",
+       "calibration": "两种都说得通的断裂标定，给出了不同的结局。要先用实验定下材料的断裂参数，才能回答。"}
 
 
 def _say(q: dict) -> str:
@@ -167,15 +191,50 @@ def _say(q: dict) -> str:
     return f"{OUTCOME[q['outcome']]}，{num}"
 
 
+MENDED = {"longer": "原来算得不够久，事情还没结束", "time_step": "原来的时间步太粗"}
+
+
+def _part(k: str, value: dict, r: dict) -> str:
+    """One line for the number that goes with the outcome."""
+    p, name = r["parts"][k], "裂开的比例" if k == "cracked_fraction" else "最大应力"
+    say = (lambda x: f"{100 * x:.0f}%") if k == "cracked_fraction" else (lambda x: f"{x / 1e6:.2f} 兆帕")
+    if p["verdict"] == "accepted":
+        return f"- **{name}：约 {say(value[k])}**，检查后变化不大。"
+    seen = [value[k]] + [a["value"][k] for a in r["actions"] if a["value"] is not None]
+    if "by" in p:
+        return f"- **{name}：不能给出一个数。** 各次计算在 {say(min(seen))} 到 {say(max(seen))} 之间，{NAME[p['by']]}后就变了。"
+    return f"- **{name}：{say(value[k])}，还没查完。**"
+
+
 def text(value: dict, r: dict) -> str:
     """The controller's finding in plain Chinese."""
-    head = {"accepted": "**该查的都查过，结论没有变。** 可以作为模拟结论使用；它和真实试验是否一致，仍要靠实验。",
-            "rejected": "**这个结论不可靠。**", "unresolved": "**还说不准。**"}[r["verdict"]]
-    L = [head, "", f"- 原来的结论：{_say(value)}"]
+    value = r.get("value", value)
+    now = OUTCOME[value["outcome"]]
+    head = {"accepted": f"**{now}：该查的都查过，这个结论没有变。** 它和真实试验是否一致，仍要靠实验。",
+            "rejected": "**这个结论不可靠。**", "unresolved": f"**还说不准。** 目前的结果是“{now}”，但还没查完。"}[r["verdict"]]
+    if r.get("unstable"):
+        head = "**会怎样，无法确定。** " + WHY[r["unstable"]]
+    L = [head]
+    if r["verdict"] == "accepted":
+        L += [""] + [_part(k, value, r) for k in value if k != "outcome"]
+    if r["verdict"] == "rejected" and not r["actions"]:
+        L += ["", f"计算自检没有通过（{r['reason']}）。"]
+    L += ["", "**查了什么**"]
+    for e in r.get("earlier", []):
+        L.append(f"- 第一次的结果：{_say(e['value'])}")
+        for a in e["actions"]:
+            L.append(f"- {NAME[a['action']]}：" + _verdict(a))
+        L.append(f"- {MENDED[e['replaced_with']]}，所以改用新的计算，重新检查：")
+    L.append(f"- {'新的结果' if r.get('earlier') else '第一次的结果'}：{_say(value)}")
     for a in r["actions"]:
-        L.append(f"- {NAME[a['action']]}：" + ("没能算成" if a["value"] is None else f"{_say(a['value'])}（{'一致' if a['agrees'] else '**变了**'}）"))
+        L.append(f"- {NAME[a['action']]}：" + _verdict(a))
     if r["missing"]:
         L.append(f"- 还没查：{'、'.join(NAME[m] for m in r['missing'])}")
-    if r["verdict"] == "rejected" and not r["actions"]:
-        L.append(f"- 原因：计算自检没有通过（{r['reason']}）")
     return "\n".join(L)
+
+
+def _verdict(a: dict) -> str:
+    if a["value"] is None:
+        return "没能算成"
+    c = a.get("changed", [])
+    return f"{_say(a['value'])}（{'一致' if not c else '**结论变了**' if 'outcome' in c else '结论一致，数值变了'}）"

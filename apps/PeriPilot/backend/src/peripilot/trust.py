@@ -11,7 +11,10 @@ from the run itself and from diagnostic runs that change ONE thing:
                  A phone drop broke in two or stayed whole depending on exactly that (2026-12-23)
 
 The controller picks the open requirement with the largest unresolved score per cost, runs it through `probe`, compares,
-and stops at the first of: a contradiction (rejected), nothing open (accepted), no affordable action (unresolved).
+and stops at the first of: a contradiction, nothing open (accepted), no affordable action (unresolved). What a contradiction
+means depends on what was changed. A finer or longer calculation that gives another answer shows that THIS result is
+wrong: rejected. A shift that cannot matter, or an equally defensible calibration, that gives another answer shows that
+the model has no stable answer to the question: unresolved, and more computing would not help.
 Agreement is not proof: two levels can agree by accident. `accepted` means the declared checks were met, no more.
 """
 from __future__ import annotations
@@ -22,6 +25,7 @@ from typing import Any, Callable
 TOLERANCE = 0.10                    # relative change of a number that still counts as the same
 COST = {"calibration": 1.0, "nudge": 1.0, "time_step": 2.0, "longer": 2.0, "spacing": 8.0}        # in units of the base run
 WEIGHT = {"longer": 4.0, "calibration": 2.0, "nudge": 1.5, "time_step": 1.0, "spacing": 8.0}      # how often it decides (pilot runs)
+UNDECIDABLE = {"nudge", "calibration"}    # a contradiction here says the question has no stable answer, not that the run is poor
 MOVING = 0.2                        # an impact is unfinished while the moving body keeps more than this share of its speed
 
 
@@ -52,11 +56,24 @@ def same(a: Any, b: Any) -> tuple[bool, float]:
 
 
 def assess(claim: Claim, probe: Callable[[str], Any], budget: int = 3, available: set[str] | None = None) -> dict:
-    """`probe(action)` returns the claim's quantity from that diagnostic run, or None if it could not be had."""
+    """`probe(action)` returns the claim's quantity from that diagnostic run, or None if it could not be had.
+
+    A dict value holds several conclusions of one run ("it cracks but holds together", "9 % is broken"). They are judged
+    one by one with the same runs, because one can be stable while another is not. The first entry is the answer to the
+    user's question: it gives the overall verdict, and the search ends when it is contradicted."""
     log: list[dict] = []
+    whole = isinstance(claim.value, dict)
+    value = claim.value if whole else {claim.quantity: claim.value}
+    main, parts = next(iter(value)), {}
 
     def result(verdict: str, reason: str, missing=()) -> dict:
-        return {"verdict": verdict, "reason": reason, "missing": list(missing), "actions": log}
+        for k in value:
+            parts.setdefault(k, {"verdict": verdict, "reason": reason})
+        m = parts[main]
+        out = {"verdict": m["verdict"], "reason": m["reason"], "missing": list(missing), "actions": log}
+        if "by" in m and m["verdict"] == "unresolved":
+            out["unstable"] = m["by"]
+        return out | ({"parts": parts} if whole else {})
 
     if not claim.checks_ok:
         return result("rejected", f"run checks failed: {', '.join(claim.failed_checks) or 'unknown'}")
@@ -76,9 +93,16 @@ def assess(claim: Claim, probe: Callable[[str], Any], budget: int = 3, available
             log.append({"action": a, "value": None})
             available = (available if available is not None else set(COST)) - {a}
             continue
-        ok, d = same(claim.value, got)
-        log.append({"action": a, "value": got, "agrees": ok, "discrepancy": round(d, 4)})
-        if not ok:
-            return result("rejected", f"{claim.quantity} changes from {claim.value} to {got} with: {a}")
+        g = got if whole else {main: got}
+        cmp = {k: same({k: value[k]}, {k: g[k]}) for k in value}
+        log.append({"action": a, "value": got, "agrees": all(ok for ok, _ in cmp.values()), "discrepancy": round(max(d for _, d in cmp.values()), 4),
+                    **({"changed": [k for k, (ok, _) in cmp.items() if not ok]} if whole else {})})
+        for k, (ok, _) in cmp.items():
+            if not ok and k not in parts:
+                stable = a not in UNDECIDABLE
+                parts[k] = {"verdict": "rejected" if stable else "unresolved", "by": a,
+                            "reason": ("" if stable else "no stable answer: ") + f"{k} changes from {value[k]} to {g[k]} with: {a}"}
+        if main in parts:
+            return result(parts[main]["verdict"], parts[main]["reason"])
         del need[a]
     return result("accepted", "every declared check agrees within the tolerance")

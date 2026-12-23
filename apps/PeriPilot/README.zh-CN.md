@@ -45,7 +45,7 @@ apps/PeriPilot/
 - **建模期 3D 几何预览 + ParaView 级 3D 实体云图**：确认参数前即可旋转预览多块几何与边界；求解后原地切换为 GPU `InstancedMesh` 实体单元/球体云图，内置精准 sRGB 校正的 ParaView `Cool to Warm`、`Rainbow` 与 `Viridis` 配色表。
 - **三种输入，同一条后半程**：一句话（`peri card new`，断裂、球撞板、跌落）、详细描述（`peri scene new`，方块/圆柱/球的组合）或现成的 YAML（`peri deck audit / repair / run`）。用户没说的内容会单独列出并等待确认；物理修改必须经用户同意。
 - **大变形**：软材料和延性金属自动改用 Correspondence 类模型。软材料和延性金属目前还不能断裂。
-- **结果可信度（实验性）**：`peri card trust` 每次只改一项（时间步、点距、时长、标定、微小移动）再算，给出 `accepted / rejected / unresolved`。目前只接了一句话入口，尚未在真实算例上完整验证。
+- **结果可信度（实验性）**：`peri card trust` 每次只改一项（时间步、点距、时长、标定、微小移动）再算，给出 `accepted / rejected / unresolved`。同一次计算里的结论和数值分开判断；算得不够久或时间步太粗时，自动换成更好的计算再查。目前只接了一句话入口，只在少数真实算例上试过，还没有系统验证。
 - **意图保持 P1 守卫与可复现证据链**：支持 `R-CAL-01` 禁止篡改 `s0` 的红牌拦截、受限自愈（`protected_diff = []`）、独立损伤重建（`R-DMG-01`）与确定性 Replay 复现审计。
 - **可插拔求解后端与模型接口**：支持 `WSL Local Peridigm`、`Remote Linux Compute` 与 `Offline Replay` 无缝切换；既可接入任意 OpenAI 兼容 API，也可零密钥运行本地内核智能体。
 
