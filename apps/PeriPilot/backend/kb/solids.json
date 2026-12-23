@@ -1,0 +1,8 @@
+{
+ "_note": "Bodies that deform. Typical handbook values, not calibrated. `yield` selects Peridigm's Elastic Plastic model (no hardening).",
+ "rubber": {"zh": "橡胶", "aliases": ["橡胶", "橡皮", "硅胶", "rubber", "silicone"], "rho": 1100.0, "E": 5e6, "nu": 0.45},
+ "aluminium_ductile": {"zh": "可塑变形的铝", "aliases": ["铝合金", "软铝", "ductile aluminium", "aluminium alloy", "aluminum alloy"], "rho": 2700.0, "E": 70e9, "nu": 0.33, "yield": 270e6},
+ "steel_ductile": {"zh": "可塑变形的钢", "aliases": ["低碳钢", "软钢", "mild steel", "ductile steel"], "rho": 7850.0, "E": 200e9, "nu": 0.3, "yield": 350e6},
+ "copper": {"zh": "铜", "aliases": ["铜", "紫铜", "copper"], "rho": 8930.0, "E": 117e9, "nu": 0.35, "yield": 200e6},
+ "concrete": {"zh": "混凝土", "aliases": ["混凝土", "水泥", "concrete"], "rho": 2400.0, "E": 30e9, "nu": 0.2, "G0": 100.0, "ft": 3e6, "breaks": true}
+}

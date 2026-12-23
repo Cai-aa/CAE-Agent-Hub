@@ -112,7 +112,7 @@ def classify(text: str, returncode: int | None, timed_out: bool = False) -> dict
         return {"class": "E4", "signal": "timeout", "lines": []}
     # A handled capability error must not hide a failure from the actual XML run.
     text = text.rsplit("\n### YAML unavailable; typed XML adapter:", 1)[-1]
-    clean = [ln for ln in _PROGRESS.sub("", text).splitlines() if ln.strip() and "mca_base_component_repository_open" not in ln]
+    clean = [ln for ln in _PROGRESS.sub("", text).replace("\b", "").splitlines() if ln.strip() and "mca_base_component_repository_open" not in ln]
     if returncode == 0 and not any(re.search(E_PATTERNS[1][1], ln) for ln in clean):
         return None
     for cls, pat in E_PATTERNS:

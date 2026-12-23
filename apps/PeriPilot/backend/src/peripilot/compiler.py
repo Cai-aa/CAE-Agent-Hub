@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 import yaml
 
-from . import casespec as cs, geometry, profile
+from . import casespec as cs, geometry, impact, profile
 from .deck import load as load_deck
 from .errors import PeriError
 
@@ -111,6 +111,8 @@ def output_variables(spec: dict) -> list[str]:
 
 
 def _write(spec: dict, d: Path) -> None:
+    if impact.is_impact(spec):
+        return impact.write(spec, d)
     P, V = points_of(spec)
     h = _v(spec, "numerics.h")
     with open(d / POINTS, "w") as f:
@@ -196,6 +198,8 @@ def readback(d: str | Path) -> dict:
     d = Path(d)
     files = snapshot_files(d)
     deck = load_deck(d / INPUT)
+    if "Contact" in deck:
+        return impact.readback(d, files, input_hash(files))
     disc = deck["Discretization"]
     raw = np.loadtxt(d / disc["Input Mesh File"], ndmin=2)
     P, V = raw[:, :3], raw[:, 4]

@@ -33,5 +33,15 @@ def damage_param_style() -> str:
     return style
 
 
+def verification_m_max() -> float | None:
+    """Upper limit of delta / h for a fixed-horizon refinement study, or None for ordinary runs.
+
+    Refining h at a fixed horizon raises delta / h above the profile's range. Set PERIPILOT_VERIFICATION_M_MAX for
+    such a study only; the check result records that the extended limit was in force.
+    """
+    v = os.environ.get("PERIPILOT_VERIFICATION_M_MAX", "").strip()
+    return float(v) if v else None
+
+
 def split_compression_stretch() -> float:
     return float(os.environ.get("PERIPILOT_CRITICAL_STRETCH_COMPRESSION", "-1e30"))

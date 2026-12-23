@@ -7,6 +7,7 @@ from __future__ import annotations
 import math
 
 NAME = "P1-LPS-critical-stretch"
+IMPACT_NAME = "P3-LPS-impact"                      # two bodies with contact; rules in impact.py
 
 CONSTITUTIVE = {"lps_elastic": "Elastic"}          # spec value -> Peridigm Material Model
 INFLUENCE = {"one"}                                # Peridigm default; other options are outside P1
@@ -66,6 +67,17 @@ def moduli(E: float, nu: float) -> tuple[float, float]:
 def s0_from_G0(G0: float, E: float, nu: float, delta: float) -> float:
     K, mu = moduli(E, nu)
     return math.sqrt(G0 / ((3 * mu + (3 / 4) ** 4 * (K - 5 * mu / 3)) * delta))
+
+
+# P3 only. An uncracked body breaks where the stress first reaches the strength, not where a crack runs. The G0 formula
+# implies a strength E s0 ~ delta**-0.5: 8 MPa for glass at delta = 3.8 mm, against 45 MPa for float glass, and the
+# body is crushed. The strength formula fixes that and makes the bonds tougher than G0 (cracks run less easily).
+CALIBRATIONS = {"energy", "strength"}
+S0_STRENGTH = "s0 = ft / E (uniaxial stretch at the tensile strength); effective fracture energy above G0"
+
+
+def s0_from_strength(ft: float, E: float) -> float:
+    return ft / E
 
 
 def critical_stretch_params(s0: float) -> dict:

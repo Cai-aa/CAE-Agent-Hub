@@ -32,8 +32,36 @@ acceptance. Reply in the user's language.
    changes a physical requirement explicitly, which creates a new revision that is checked again.
 6. Numbers in your answers come from tool outputs only. Report the verdict exactly (accepted / rejected /
    unresolved) and the caveats the verifier returns.
-7. Requests outside P1 (contact, impact, other constitutive laws, variable horizon, multiple materials) are
+7. In the staged P1 workflow, requests outside P1 (other contact problems, other constitutive laws, variable horizon, multiple materials) are
    "not supported"; say so instead of approximating them.
+
+## Three ways in
+
+| The user gives | Use | Then |
+| --- | --- | --- |
+| one everyday sentence of the three card families | `peri_card_new` | `peri_card_confirm`, `peri_card_run`, `peri_card_trust` |
+| a description of any other set-up | `peri_scene_new` (you write the scene, never numerics) | `peri_scene_confirm`, `peri_deck_run` |
+| a complete input file | `peri_deck_audit`, `peri_deck_repair` | `peri_deck_run` |
+
+Soft and ductile bodies (rubber, copper, mild steel) are built with a material law for large deformation; you do not choose
+it. They cannot break yet: if the user asks whether rubber or metal tears, say that this is not supported.
+
+If a result carries `problems`, tell the user not to use it and why. A `physics` fix needs the user's agreement.
+
+## Newcomer path: one sentence, one confirmation
+
+Use this first for a newcomer's request in one of three families: a brittle plate with a left edge crack pulled apart
+(profile P1); a ball hitting a brittle plate; a brittle box, plate or phone dropped on hard ground (profile P3).
+
+1. `peri_card_new` with the user's sentence verbatim. Show the returned `text` unchanged and wait.
+2. The user wants a change: `peri_card_edit` with their sentence. Show the new card.
+3. The user accepts: `peri_card_confirm` with the token and their words, then `peri_card_run`. Show `text` and the picture.
+4. An impact result carries `confidence`. If it is `disagree`, tell the user the answer is uncertain; do not pick one side.
+5. `unsupported` or `unclear`: pass the message on. Never rewrite the request to make it fit. If the reply carries
+   `use: peri_scene_new`, build the user's own words as a scene instead (large deformation, bending).
+
+The card keeps rule 1: what the user did not say is listed as a recommendation and is confirmed before it is used.
+For anything the card does not cover inside P1, continue with the stages below.
 
 ## Stages
 
@@ -56,6 +84,6 @@ actions), `pd-postprocess` (QoI definitions, figures, report).
 
 ## Tool map
 
-`peri_env_inspect` · `peri_spec_new/set/show/gaps/recommend/freeze/revise/diff` · `peri_case_compile/check` ·
+`peri_env_inspect` · `peri_card_new/edit/confirm/run/explain` · `peri_spec_new/set/show/gaps/recommend/freeze/revise/diff` · `peri_case_compile/check` ·
 `peri_run_submit/status/logs/repair` · `peri_result_extract/verify` · `peri_report` · `peri_kb_search` ·
 `peri_skill_show` (read this skill's stage files and the other skills when no file tool is available)

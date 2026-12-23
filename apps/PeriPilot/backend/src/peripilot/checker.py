@@ -11,7 +11,7 @@ from typing import Callable
 
 import numpy as np
 
-from . import bonds, casespec as cs, config, geometry, profile
+from . import bonds, casespec as cs, config, geometry, impact, profile
 from .compiler import snapshot_files, input_hash
 
 PRESCRIBED = {"velocity", "displacement", "fixed", "traction"}
@@ -148,7 +148,10 @@ def r_env(c: Ctx):
 def r_m(c: Ctx):
     m = c.v("protected.model.horizon") / c.v("numerics.h")
     lo, hi = profile.M_RANGE
-    return _pf(lo <= m <= hi, m=m, range=[lo, hi], range_status="initial; freeze on dev set")
+    status, ext = "initial; freeze on dev set", config.verification_m_max()
+    if ext is not None and ext > hi:
+        hi, status = ext, f"extended for a fixed-horizon study (profile limit {profile.M_RANGE[1]})"
+    return _pf(lo <= m <= hi, m=m, range=[lo, hi], range_status=status)
 
 
 @rule("R-NL-02", "nonlocal", needs_snapshot=False, applies=lambda c: c.geom == "box")
@@ -335,7 +338,10 @@ def check(spec: dict, snapshot: str | Path | None, exe: Path | None = None, only
             from .compiler import readback
             ctx.__dict__["manifest"] = readback(snap)
     results = []
-    for r in RULES:
+    rules = RULES
+    if impact.is_impact(spec):
+        rules = [r for r in RULES if r.id in impact.SHARED] + [Rule(i, cat, snap_, lambda c: True, fn) for i, cat, snap_, fn in impact.RULES]
+    for r in rules:
         if only and r.id not in only:
             continue
         if r.needs_snapshot and snap is None:

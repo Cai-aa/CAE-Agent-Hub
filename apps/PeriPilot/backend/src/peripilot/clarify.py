@@ -452,7 +452,8 @@ def _shape(path: str):
     base = path.split("[")[0]
     if base in ("protected.loading", "protected.constraints"):
         return "entry"
-    return {"protected.geometry.type": str, "protected.precrack": "precrack", "protected.qoi": "qoi",
+    return {"protected.geometry.tilt": list, "protected.model.calibration": str, "protected.striker.shape": str, "protected.striker.size": "size",
+            "protected.geometry.type": str, "protected.precrack": "precrack", "protected.qoi": "qoi",
             "protected.acceptance": dict, "protected.model.constitutive": str, "protected.model.influence": str,
             "protected.model.damage": str, "env.peridigm_build": str, "env.mpi_ranks": int,
             "numerics.dt_fixed": "num_or_null", "protected.model.s0": "num_or_null"}.get(path, "num")
@@ -471,6 +472,9 @@ def check_shape(path: str, value) -> None:
     elif want == "qoi":
         if not isinstance(value, list) or not all(isinstance(q, str) for q in value):
             bad = "a JSON list of QoI names"
+    elif want == "size":
+        if isinstance(value, bool) or not isinstance(value, (*_NUM, list)):
+            bad = "a diameter, or [[xmin, xmax], [ymin, ymax]]"
     elif want == "num_or_null":
         if value is not None and (isinstance(value, bool) or not isinstance(value, _NUM)):
             bad = "a number or null"
