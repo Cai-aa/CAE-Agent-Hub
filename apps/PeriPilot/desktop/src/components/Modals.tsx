@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import { X, Server, Settings, Snowflake, CheckCircle2, AlertTriangle, Lock, Sliders } from 'lucide-react';
 import type { BackendConfig, LLMConfig } from '../types';
 
+export const DEFAULT_LLM_MODEL = 'gpt-6-luna';
+
 export const LlmSettingsModal: React.FC<{
   open: boolean;
   config: LLMConfig;
@@ -10,7 +12,7 @@ export const LlmSettingsModal: React.FC<{
 }> = ({ open, config, onClose, onSave }) => {
   const [baseUrl, setBaseUrl] = useState(config.base_url);
   const [apiKey, setApiKey] = useState(config.api_key);
-  const [model, setModel] = useState(config.model || 'gpt-4o-mini');
+  const [model, setModel] = useState(config.model || DEFAULT_LLM_MODEL);
 
   if (!open) return null;
   return (
@@ -46,7 +48,7 @@ export const LlmSettingsModal: React.FC<{
           </div>
           <div className="form-field">
             <label>Model</label>
-            <input value={model} onChange={(e) => setModel(e.target.value)} placeholder="gpt-4o-mini / deepseek-chat / qwen2.5" />
+            <input value={model} onChange={(e) => setModel(e.target.value)} placeholder="gpt-6-luna / deepseek-chat / qwen2.5" />
           </div>
         </div>
         <div className="modal-footer">
@@ -55,7 +57,7 @@ export const LlmSettingsModal: React.FC<{
             onClick={() => {
               setBaseUrl('');
               setApiKey('');
-              onSave({ base_url: '', api_key: '', model });
+              onSave({ base_url: '', api_key: '', model: model.trim() || DEFAULT_LLM_MODEL });
               onClose();
             }}
           >
@@ -64,7 +66,7 @@ export const LlmSettingsModal: React.FC<{
           <button
             className="icon-btn primary"
             onClick={() => {
-              onSave({ base_url: baseUrl.trim(), api_key: apiKey.trim(), model: model.trim() || 'gpt-4o-mini' });
+              onSave({ base_url: baseUrl.trim(), api_key: apiKey.trim(), model: model.trim() || DEFAULT_LLM_MODEL });
               onClose();
             }}
           >

@@ -607,17 +607,14 @@ class JobManager:
 
 # ---------------------------------------------------------------- OpenAI-compatible + offline agent
 
+DEFAULT_OPENAI_MODEL = modular_agent.DEFAULT_OPENAI_MODEL
+
+
 def _call_openai_chat(base_url: str, api_key: str, model: str, messages: list[dict], tools: list[dict]) -> dict:
     url = base_url.rstrip("/")
     if not url.endswith("/chat/completions"):
         url = f"{url}/chat/completions"
-    payload = {
-        "model": model,
-        "messages": messages,
-        "tools": tools,
-        "tool_choice": "auto",
-        "temperature": 0.1,
-    }
+    payload = modular_agent.build_openai_chat_payload(model, messages, tools, temperature=0.1)
     req = urllib.request.Request(
         url,
         data=json.dumps(payload).encode("utf-8"),
@@ -1249,7 +1246,7 @@ def create_app(manager: BackendManager | None = None) -> Starlette:
         llm = body.get("llm") or {}
         api_key = (llm.get("api_key") or os.environ.get("PERIPILOT_API_KEY") or "").strip()
         base_url = (llm.get("base_url") or os.environ.get("PERIPILOT_BASE_URL") or "").strip()
-        model = (llm.get("model") or os.environ.get("PERIPILOT_MODEL") or "gpt-4o-mini").strip()
+        model = (llm.get("model") or os.environ.get("PERIPILOT_MODEL") or DEFAULT_OPENAI_MODEL).strip() or DEFAULT_OPENAI_MODEL
 
         last_user = next((m.get("content", "") for m in reversed(messages) if m.get("role") == "user"), "")
 
@@ -1555,7 +1552,7 @@ def create_app(manager: BackendManager | None = None) -> Starlette:
         llm_cfg = {
             "api_key": (llm.get("api_key") or os.environ.get("PERIPILOT_API_KEY") or "").strip(),
             "base_url": (llm.get("base_url") or os.environ.get("PERIPILOT_BASE_URL") or "").strip(),
-            "model": (llm.get("model") or os.environ.get("PERIPILOT_MODEL") or "gpt-4o-mini").strip(),
+            "model": (llm.get("model") or os.environ.get("PERIPILOT_MODEL") or DEFAULT_OPENAI_MODEL).strip() or DEFAULT_OPENAI_MODEL,
         }
         turn = await asyncio.to_thread(modular_agent.run_modular_chat_turn, draft, user_text, messages, llm_cfg)
         draft = turn["draft"]

@@ -2,11 +2,14 @@
 from __future__ import annotations
 
 import base64
+import json
 from pathlib import Path
 
 import numpy as np
+import pytest
 from starlette.testclient import TestClient
 
+from peripilot import bridge, modular_agent
 from peripilot.backends import BackendConfig, BackendManager
 from peripilot.bridge import create_app
 
@@ -97,3 +100,137 @@ def test_snapshot_geometry_endpoint(tmp_path: Path):
     assert g["precrack"] is not None
     assert g["precrack"]["n_severed_bonds"] > 0
     assert len(g["regions"]) == 2
+
+
+class _FakeHttpResponse:
+    def __init__(self, body: dict):
+        self._raw = json.dumps(body).encode("utf-8")
+
+    def read(self) -> bytes:
+        return self._raw
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def _capture_urlopen(monkeypatch, response_body: dict):
+    captured: list[dict] = []
+
+    def fake_urlopen(req, timeout=None):
+        captured.append({
+            "url": req.full_url,
+            "payload": json.loads(req.data.decode("utf-8")),
+            "timeout": timeout,
+        })
+        return _FakeHttpResponse(response_body)
+
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    return captured
+
+
+def test_default_openai_model_is_gpt6_luna():
+    assert bridge.DEFAULT_OPENAI_MODEL == "gpt-6-luna"
+    assert modular_agent.DEFAULT_OPENAI_MODEL == "gpt-6-luna"
+
+
+@pytest.mark.parametrize("model", ["gpt-6-luna", "GPT-6-Luna", "gpt-6", "gpt-6.1", "openai/gpt-6-luna", "openai:gpt-6-luna"])
+def test_call_openai_chat_injects_reasoning_effort_none_for_gpt6(monkeypatch, model):
+    captured = _capture_urlopen(monkeypatch, {"choices": [{"message": {"content": "ok"}}]})
+    tools = [{"type": "function", "function": {"name": "peri_env_inspect", "parameters": {"type": "object"}}}]
+
+    resp = bridge._call_openai_chat("https://api.openai.com/v1", "sk-test", model, [{"role": "user", "content": "hi"}], tools)
+    assert resp["choices"][0]["message"]["content"] == "ok"
+    assert len(captured) == 1
+    payload = captured[0]["payload"]
+    assert captured[0]["url"] == "https://api.openai.com/v1/chat/completions"
+    assert payload["model"] == model
+    assert payload["reasoning_effort"] == "none"
+    assert payload["temperature"] == 0.1
+    assert payload["tools"] == tools
+    assert payload["tool_choice"] == "auto"
+
+
+@pytest.mark.parametrize("model", ["deepseek-chat", "qwen-plus", "qwen2.5", "llama3.1:8b", "gpt-4o-mini", "gpt-4.1", "gpt-60-custom"])
+def test_call_openai_chat_omits_reasoning_effort_for_non_gpt6(monkeypatch, model):
+    captured = _capture_urlopen(monkeypatch, {"choices": [{"message": {"content": "ok"}}]})
+    tools = [{"type": "function", "function": {"name": "peri_env_inspect", "parameters": {"type": "object"}}}]
+
+    bridge._call_openai_chat("https://api.deepseek.com/v1", "sk-test", model, [{"role": "user", "content": "hi"}], tools)
+    assert len(captured) == 1
+    payload = captured[0]["payload"]
+    assert payload["model"] == model
+    assert "reasoning_effort" not in payload
+    assert payload["temperature"] == 0.1
+    assert payload["tools"] == tools
+
+
+def test_modular_agent_openai_payload_and_default_model(monkeypatch):
+    captured = _capture_urlopen(monkeypatch, {"choices": [{"message": {"content": "ready"}}]})
+    from peripilot import modular_yaml as my
+
+    draft = my.new_draft("m-llm", title="LLM Test")
+    turn_default = modular_agent.run_modular_chat_turn(
+        draft,
+        "建立弹性杆",
+        llm_cfg={"base_url": "https://api.openai.com/v1", "api_key": "sk-test", "model": ""},
+    )
+    assert turn_default["reply"] == "ready"
+    assert turn_default["mode"] == "gpt-6-luna"
+    assert captured[0]["payload"]["model"] == "gpt-6-luna"
+    assert captured[0]["payload"]["reasoning_effort"] == "none"
+    assert captured[0]["payload"]["temperature"] == 0.15
+    assert captured[0]["payload"]["tools"] == modular_agent.MODULAR_OPENAI_TOOLS
+
+    turn_third_party = modular_agent.run_modular_chat_turn(
+        draft,
+        "建立弹性杆",
+        llm_cfg={"base_url": "https://api.deepseek.com/v1", "api_key": "sk-test", "model": "deepseek-chat"},
+    )
+    assert turn_third_party["mode"] == "deepseek-chat"
+    assert captured[1]["payload"]["model"] == "deepseek-chat"
+    assert "reasoning_effort" not in captured[1]["payload"]
+
+
+def test_bridge_chat_endpoints_default_to_gpt6_luna_and_preserve_third_party(tmp_path: Path, monkeypatch):
+    monkeypatch.delenv("PERIPILOT_MODEL", raising=False)
+    captured = _capture_urlopen(monkeypatch, {"choices": [{"message": {"content": "done"}}]})
+
+    c = _client(tmp_path)
+    assert c.post("/api/workspaces", json={"workspace_id": "chatws"}).status_code == 200
+
+    # P1 /chat with omitted model -> defaults to gpt-6-luna + reasoning_effort="none"
+    r1 = c.post("/api/workspaces/chatws/chat", json={
+        "messages": [{"role": "user", "content": "check env"}],
+        "llm": {"base_url": "https://api.openai.com/v1", "api_key": "sk-test"},
+    })
+    assert r1.status_code == 200
+    assert r1.json()["data"]["model"] == "gpt-6-luna"
+    assert captured[0]["payload"]["model"] == "gpt-6-luna"
+    assert captured[0]["payload"]["reasoning_effort"] == "none"
+    assert captured[0]["payload"]["tools"] == bridge.OPENAI_TOOL_SCHEMAS
+    assert captured[0]["payload"]["temperature"] == 0.1
+
+    # P1 /chat with explicit third-party model -> no reasoning_effort injected
+    r2 = c.post("/api/workspaces/chatws/chat", json={
+        "messages": [{"role": "user", "content": "check env"}],
+        "llm": {"base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1", "api_key": "sk-test", "model": "qwen-plus"},
+    })
+    assert r2.status_code == 200
+    assert r2.json()["data"]["model"] == "qwen-plus"
+    assert captured[1]["payload"]["model"] == "qwen-plus"
+    assert "reasoning_effort" not in captured[1]["payload"]
+
+    # P2-modular /modular/chat with omitted model -> defaults to gpt-6-luna + reasoning_effort="none"
+    r3 = c.post("/api/workspaces/chatws/modular/chat", json={
+        "message": "建立单材料弹性杆",
+        "llm": {"base_url": "https://api.openai.com/v1", "api_key": "sk-test"},
+    })
+    assert r3.status_code == 200
+    assert r3.json()["data"]["mode"] == "gpt-6-luna"
+    assert captured[2]["payload"]["model"] == "gpt-6-luna"
+    assert captured[2]["payload"]["reasoning_effort"] == "none"
+    assert captured[2]["payload"]["temperature"] == 0.15
+    assert captured[2]["payload"]["tools"] == modular_agent.MODULAR_OPENAI_TOOLS

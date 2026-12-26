@@ -757,11 +757,47 @@ MODULAR_OPENAI_TOOLS = [
 ]
 
 
+DEFAULT_OPENAI_MODEL = "gpt-6-luna"
+_GPT6_MODEL_RE = re.compile(r"^(?:(?:[^/:]+/)*(?:openai|azure)[/:])?gpt-6(?:$|[-._])")
+
+
+def is_openai_gpt6_model(model: str) -> bool:
+    """Return True for OpenAI GPT-6 family model names (including provider-prefixed forms like `openai/gpt-6-luna`)."""
+    name = (model or "").strip().lower()
+    return bool(name and _GPT6_MODEL_RE.match(name))
+
+
+def build_openai_chat_payload(
+    model: str,
+    messages: list[dict],
+    tools: list[dict],
+    *,
+    temperature: float,
+) -> dict[str, Any]:
+    """Build an OpenAI-compatible Chat Completions request body.
+
+    OpenAI GPT-6 models require `reasoning_effort="none"` when using Chat Completions
+    with `tools` or sampling parameters (`temperature`). Non-GPT-6 and third-party
+    OpenAI-compatible models omit `reasoning_effort` so strict providers do not reject it.
+    """
+    resolved_model = (model or "").strip() or DEFAULT_OPENAI_MODEL
+    payload: dict[str, Any] = {
+        "model": resolved_model,
+        "messages": messages,
+        "tools": tools,
+        "tool_choice": "auto",
+        "temperature": temperature,
+    }
+    if is_openai_gpt6_model(resolved_model):
+        payload["reasoning_effort"] = "none"
+    return payload
+
+
 def _call_openai(base_url: str, api_key: str, model: str, messages: list[dict], tools: list[dict]) -> dict:
     url = base_url.rstrip("/")
     if not url.endswith("/chat/completions"):
         url = f"{url}/chat/completions"
-    payload = {"model": model, "messages": messages, "tools": tools, "tool_choice": "auto", "temperature": 0.15}
+    payload = build_openai_chat_payload(model, messages, tools, temperature=0.15)
     req = urllib.request.Request(
         url,
         data=json.dumps(payload).encode("utf-8"),
@@ -805,13 +841,14 @@ def run_modular_chat_turn(
         if not msgs or msgs[-1].get("role") != "user" or msgs[-1].get("content") != user_text:
             msgs.append({"role": "user", "content": user_text})
         try:
+            model = (llm_cfg.get("model") or "").strip() or DEFAULT_OPENAI_MODEL
             for _ in range(3):
-                resp = _call_openai(llm_cfg["base_url"], llm_cfg["api_key"], llm_cfg.get("model") or "gpt-4o-mini", msgs, MODULAR_OPENAI_TOOLS)
+                resp = _call_openai(llm_cfg["base_url"], llm_cfg["api_key"], model, msgs, MODULAR_OPENAI_TOOLS)
                 msg = (resp.get("choices") or [{}])[0].get("message") or {}
                 tcalls = msg.get("tool_calls") or []
                 if not tcalls:
                     llm_reply = msg.get("content") or ""
-                    mode = llm_cfg.get("model") or "api"
+                    mode = model
                     break
                 msgs.append(msg)
                 for tc in tcalls:
