@@ -3,7 +3,7 @@ import { api, initBridgeUrl } from './api';
 import { TopBar } from './components/TopBar';
 import { SessionSidebar } from './components/SessionSidebar';
 import { UnifiedAgentWorkbench } from './components/UnifiedAgentWorkbench';
-import { FreezeConfirmModal, LlmSettingsModal, RemoteBackendModal } from './components/Modals';
+import { DEFAULT_LLM_MODEL, FreezeConfirmModal, LlmSettingsModal, RemoteBackendModal } from './components/Modals';
 import type {
   BackendConfig,
   BackendMode,
@@ -37,11 +37,20 @@ function loadNumberStorage(key: string, fallback: number, min: number, max: numb
 function loadStoredLlm(): LLMConfig {
   try {
     const raw = localStorage.getItem(LLM_STORAGE_KEY);
-    if (raw) return JSON.parse(raw);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        return {
+          base_url: typeof parsed.base_url === 'string' ? parsed.base_url : '',
+          api_key: typeof parsed.api_key === 'string' ? parsed.api_key : '',
+          model: typeof parsed.model === 'string' && parsed.model.trim() ? parsed.model : DEFAULT_LLM_MODEL,
+        };
+      }
+    }
   } catch {
     // ignore
   }
-  return { base_url: '', api_key: '', model: 'gpt-4o-mini' };
+  return { base_url: '', api_key: '', model: DEFAULT_LLM_MODEL };
 }
 
 export const App: React.FC = () => {
