@@ -1,0 +1,7 @@
+{
+ "_note": "Elastic constants of bodies that do the hitting (no damage model). Typical handbook values, not calibrated.",
+ "steel": {"zh": "钢", "aliases": ["钢", "铁", "steel", "iron"], "rho": 7800.0, "E": 200e9, "nu": 0.3},
+ "aluminium": {"zh": "铝", "aliases": ["铝", "aluminium", "aluminum"], "rho": 2700.0, "E": 70e9, "nu": 0.33},
+ "stone": {"zh": "石头", "aliases": ["石头", "石子", "石", "stone", "rock", "granite"], "rho": 2650.0, "E": 50e9, "nu": 0.25},
+ "glass": {"zh": "玻璃", "aliases": ["玻璃", "glass"], "rho": 2440.0, "E": 72e9, "nu": 0.22}
+}

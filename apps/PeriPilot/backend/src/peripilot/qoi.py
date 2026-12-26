@@ -6,7 +6,7 @@ import math
 import numpy as np
 from netCDF4 import Dataset
 
-from . import profile
+from . import impact, profile
 from .exodus import coords, element_all, nodal_vector_all
 
 AX = {"x": 0, "y": 1, "z": 2}
@@ -19,6 +19,8 @@ def region_ids(run_dir, manifest, name) -> np.ndarray:
 
 
 def extract(run_dir, spec: dict, manifest: dict) -> dict:
+    if impact.is_impact(spec):
+        return impact.extract(run_dir, spec, manifest)
     qoi = spec["protected"]["qoi"]["value"]
     entries = [e["value"] for e in spec["protected"]["loading"] + spec["protected"]["constraints"]]
     out: dict = {"qoi": {}}

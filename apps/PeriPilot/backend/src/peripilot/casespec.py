@@ -16,7 +16,7 @@ from .errors import PeriError
 
 SOURCES = ("user", "derived", "recommended_confirmed", "profile_default")
 STATUSES = ("confirmed", "assumed", "unknown")
-GEOMETRY_KEYS = {"box": ("Lx", "Ly", "Lz"), "two_point": ("L",)}
+GEOMETRY_KEYS = {"box": ("Lx", "Ly", "Lz"), "two_point": ("L",), "impact": ("Lx", "Ly", "Lz", "tilt")}
 
 
 G0_NOT_APPLICABLE = "not required: no damage model (G0 only enters s0, R-CAL-01)"
@@ -41,6 +41,11 @@ def new(spec_id: str, profile_name: str = profile.NAME) -> dict:
         "numerics": {k: unknown() for k in ("h", "dt_safety", "dt_fixed", "t_final", "output_every")},
         "env": {k: unknown() for k in ("peridigm_build", "mpi_ranks")},
     }
+    if profile_name == profile.IMPACT_NAME:
+        spec["protected"]["model"]["calibration"] = unknown()
+        spec["protected"]["material"]["ft"] = unknown()
+        spec["protected"]["striker"] = {k: unknown() for k in ("shape", "size", "rho", "E", "nu")}
+        spec["protected"]["contact"] = {k: unknown() for k in ("radius", "spring_constant", "friction")}
     validate(spec)
     return spec
 
@@ -138,9 +143,13 @@ def derive(spec: dict) -> dict:
                        "note": "no damage model"}
         elif dmg == "critical_stretch" and all(mat[k]["status"] != "unknown" for k in ("E", "nu", "G0")) \
                 and m["horizon"]["status"] != "unknown":
-            s0 = profile.s0_from_G0(mat["G0"]["value"], mat["E"]["value"], mat["nu"]["value"], m["horizon"]["value"])
+            if m.get("calibration", {}).get("value") == "strength":
+                s0, why = profile.s0_from_strength(mat["ft"]["value"], mat["E"]["value"]), profile.S0_STRENGTH
+            else:
+                s0, why = profile.s0_from_G0(mat["G0"]["value"], mat["E"]["value"], mat["nu"]["value"], m["horizon"]["value"]), \
+                    profile.S0_FORMULA["expression"]
             m["s0"] = {"value": s0, "source": "derived", "status": profile.S0_FORMULA["status"],
-                       "rule": "R-CAL-01", "unit": "1", "note": profile.S0_FORMULA["expression"]}
+                       "rule": "R-CAL-01", "unit": "1", "note": why}
     validate(out)
     return out
 

@@ -11,11 +11,12 @@ import contextlib
 import fcntl
 import json
 import os
+import re
 import shutil
 import sys
 from pathlib import Path
 
-from . import casespec as cs, checker, clarify, compiler, config, evidence, executor, kb, profile, repair, verifier
+from . import card, casespec as cs, checker, diagnose, clarify, compiler, config, evidence, executor, kb, profile, repair, verifier
 from .errors import PeriError
 from .workspace import Workspace
 
@@ -140,6 +141,174 @@ def cmd_spec_diff(a):
     diff = [{"path": p, "before": va.get(p), "after": vb.get(p)} for p in sorted(set(va) | set(vb)) if va.get(p) != vb.get(p)]
     return {"protected": [d for d in diff if d["path"].startswith("protected")],
             "numerics_env": [d for d in diff if not d["path"].startswith("protected")]}
+
+
+# ---------------------------------------------------------------- card (one-sentence entry)
+
+def _card_dir() -> Path:
+    if not WS.active:
+        raise PeriError("USAGE", "cards need a workspace (--ws)")
+    return WS.root / "specs"
+
+
+def _said(a) -> dict | None:
+    if a.said is None:
+        return None
+    v = _parse_value(a.said)
+    if not isinstance(v, dict):
+        raise PeriError("SPEC_SCHEMA", 'said must be a JSON object {item: {"value": SI value, "quote": user words}}')
+    return v
+
+
+def cmd_card_new(a):
+    p = WS.spec(a.spec)
+    if p.exists() and cs.load(p)["status"] == "frozen":
+        raise PeriError("USAGE", f"case {a.spec} is already confirmed; use another id")
+    return card.new(_card_dir(), a.spec, a.request, _said(a), a.quality, a.family)
+
+
+def cmd_card_edit(a):
+    p = WS.spec(a.spec)
+    if p.exists():
+        raise PeriError("USAGE", f"case {a.spec} is already confirmed; make a new card under another id")
+    return card.edit(_card_dir(), a.spec, a.change, _said(a))
+
+
+def cmd_card_confirm(a):
+    p = WS.spec(a.spec)
+    if p.exists():
+        raise PeriError("USAGE", f"case {a.spec} is already confirmed")
+    s = cs.freeze(card.confirm(_card_dir(), a.spec, a.token, a.quote, WS.recs(p)))
+    cs.save(s, p)
+    cs.save(s, WS.archive(p, s["revision"]))
+    out = {"frozen": True, "spec_id": s["spec_id"], "revision": s["revision"], "frozen_hash": s["frozen_hash"],
+           "assumed": cs.assumed(s), "next": "card run"}
+    if s["profile"] == profile.IMPACT_NAME:
+        q = WS.spec(a.spec + card.BOUND)
+        w = cs.freeze(card.confirm(_card_dir(), a.spec, a.token, a.quote, WS.recs(q), bound=True))
+        cs.save(w, q)
+        cs.save(w, WS.archive(q, w["revision"]))
+        out["companion"] = {"spec_id": w["spec_id"], "frozen_hash": w["frozen_hash"]}
+    return out
+
+
+def cmd_card_run(a):
+    """Confirmed card -> compile -> check -> run -> extract -> verify -> explanation. Every gate of the single commands
+    applies; a failure stops here with the same code and diagnosis."""
+    if card.load(_card_dir(), a.spec)["status"] != "confirmed":
+        raise PeriError("SPEC_NOT_FROZEN", "the user has not confirmed this card")
+    main = _run_case(a.spec, a.timeout)
+    if cs.load(WS.spec(a.spec))["profile"] != profile.IMPACT_NAME:
+        return {"run_id": main["run_id"], "wall_s": main["wall_s"], **cmd_card_explain(argparse.Namespace(run=main["run_id"]))}
+    worst = _run_case(a.spec + card.BOUND, a.timeout)
+    from . import explain
+    runs = [WS.run(r["run_id"]) for r in (main, worst)]
+    out = explain.explain_pair(*runs, runs[0] / "crack.png")
+    return {"run_id": main["run_id"], "companion_run_id": worst["run_id"], "wall_s": main["wall_s"] + worst["wall_s"],
+            **out, "picture": _rel(Path(out["picture"]))}
+
+
+def cmd_card_trust(a):
+    """Adaptive verification of a finished card: run diagnostics that change one thing each until the conclusion is
+    contradicted, confirmed, or the budget is spent."""
+    from . import explain
+    s = cs.load(WS.spec(a.spec))
+
+    def facts(spec: dict) -> dict:
+        p = WS.spec(spec["spec_id"])
+        if not p.exists():
+            cs.save(spec, p)
+            cs.save(spec, WS.archive(p, spec["revision"]))
+        run = WS.run(_run_case(spec["spec_id"], a.timeout)["run_id"])
+        return (explain.impact_facts if spec["profile"] == profile.IMPACT_NAME else explain.facts)(run, spec)
+
+    f = facts(s)
+    r = diagnose.verify(s, f, facts, a.budget, lambda m: print(m, file=sys.stderr, flush=True))
+    (WS.root / "out" / f"{a.spec}.trust.json").write_text(json.dumps(r, indent=1) + "\n")
+    return {"spec_id": a.spec, "confidence": r["verdict"], "text": diagnose.text(diagnose.quantity(f), r), **r}
+
+
+def _deck(name: str) -> Path:
+    if not WS.active:
+        raise PeriError("USAGE", "deck commands need a workspace (--ws)")
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", name):
+        raise PeriError("USAGE", f"deck name {name!r} may use letters, digits, _ and - only")
+    return WS.root / "decks" / name
+
+
+def cmd_deck_audit(a):
+    """Read a complete Peridigm input someone else wrote and say what is wrong with it. The file is not changed."""
+    from . import intake
+    p = Path(a.path).expanduser()
+    if not p.is_file():
+        p = _deck(a.path) / "input.yaml"
+    if not p.is_file():
+        raise PeriError("USAGE", f"no input file {a.path!r}")
+    rep = intake.audit(p)
+    return {"ok": rep["ok"], "counts": rep["counts"], "text": intake.text(rep), "info": rep["info"], "findings": rep["findings"]}
+
+
+def cmd_deck_repair(a):
+    from . import intake
+    p, out = Path(a.path).expanduser(), _deck(a.name)
+    if not p.is_file():
+        raise PeriError("USAGE", f"no input file {a.path!r}")
+    if out.exists():
+        raise PeriError("USAGE", f"deck {a.name} exists; choose another name")
+    r = intake.repair(p, out, tuple(a.accept or ()))
+    return {"deck": a.name, "applied": r["applied"], "ok": r["audit"]["ok"], "text": intake.text(r["audit"]), "findings": r["audit"]["findings"]}
+
+
+def cmd_scene_new(a):
+    """A paragraph, read by the agent into a scene, becomes a deck and a card for the user."""
+    from . import scene
+    p = Path(a.scene).expanduser()
+    s = json.loads(p.read_text() if not a.scene.lstrip().startswith("{") and p.is_file() else a.scene)
+    _deck(a.name).parent.mkdir(parents=True, exist_ok=True)
+    return scene.new(_deck(a.name).parent, a.name, a.text, s)
+
+
+def cmd_scene_confirm(a):
+    from . import scene
+    return scene.confirm(_deck(a.name).parent, a.name, a.token, a.quote)
+
+
+def cmd_deck_run(a):
+    from . import intake
+    d = _deck(a.name)
+    sc = d / "scene.json"
+    if sc.exists() and json.loads(sc.read_text())["status"] != "confirmed":
+        raise PeriError("SPEC_NOT_FROZEN", "the user has not confirmed this scene")
+    if not (d / "input.yaml").is_file():
+        raise PeriError("USAGE", f"no deck {a.name}; make it with deck repair")
+    run = d / "run"
+    if run.exists():
+        shutil.rmtree(run)
+    rec = intake.solve(d / "input.yaml", run, a.np, a.timeout)
+    if rec["state"] == "failed":
+        cls = (rec["error"] or {}).get("class", "UNCLASSIFIED")
+        raise PeriError(f"RUN_FAILED:{cls}", "solver run failed", error=rec["error"])
+    f = intake.examine(run, run / "result.png")
+    return {"deck": a.name, "wall_s": rec["wall_s"], "problems": f["problems"], "text": f["text"],
+            "picture": _rel(Path(f["picture"])) if "picture" in f else None, "facts": {k: v for k, v in f.items() if k not in ("text", "picture")}}
+
+
+def _run_case(spec_id: str, timeout: float) -> dict:
+    ns = argparse.Namespace
+    snap = cmd_case_compile(ns(spec=spec_id, root=None))["snapshot"]
+    cmd_case_check(ns(spec=spec_id, snapshot=snap))
+    rec = cmd_run_submit(ns(snapshot=snap, checks=None, store=None, np=None, wait=True, timeout=timeout))
+    run = ns(run=rec["run_id"])
+    cmd_result_extract(run)
+    cmd_result_verify(run)
+    return rec
+
+
+def cmd_card_explain(a):
+    from . import explain
+    run = WS.run(a.run)
+    out = explain.explain(run, json.loads((run / "spec.json").read_text()), run / "crack.png")
+    return out | {"picture": _rel(Path(out["picture"]))}
 
 
 # ---------------------------------------------------------------- case (M4, M3)
@@ -380,6 +549,17 @@ def build_parser() -> argparse.ArgumentParser:
     add("spec", "freeze", cmd_spec_freeze, A("spec"), A("--confirm"))
     add("spec", "revise", cmd_spec_revise, A("spec"))
     add("spec", "diff", cmd_spec_diff, A("spec"), A("rev_a"), A("rev_b"))
+    add("card", "new", cmd_card_new, A("spec"), A("request"), A("--said"), A("--family"), A("--quality", default="quick"))
+    add("card", "edit", cmd_card_edit, A("spec"), A("change"), A("--said"))
+    add("card", "confirm", cmd_card_confirm, A("spec"), A("token"), A("--quote", required=True))
+    add("card", "run", cmd_card_run, A("spec"), A("--timeout", type=float, default=3600))
+    add("card", "trust", cmd_card_trust, A("spec"), A("--budget", type=int, default=5), A("--timeout", type=float, default=20000))
+    add("card", "explain", cmd_card_explain, A("run"))
+    add("scene", "new", cmd_scene_new, A("name"), A("text"), A("scene"))
+    add("scene", "confirm", cmd_scene_confirm, A("name"), A("token"), A("--quote", required=True))
+    add("deck", "audit", cmd_deck_audit, A("path"))
+    add("deck", "repair", cmd_deck_repair, A("path"), A("name"), A("--accept", action="append"))
+    add("deck", "run", cmd_deck_run, A("name"), A("--np", type=int, default=4), A("--timeout", type=float, default=3600))
     add("case", "compile", cmd_case_compile, A("spec"), A("--root"))
     add("case", "check", cmd_case_check, A("spec"), A("snapshot", nargs="?"))
     add("run", "submit", cmd_run_submit, A("snapshot"), A("--store"), A("--checks"),

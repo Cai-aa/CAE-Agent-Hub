@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 from netCDF4 import Dataset
 
-from . import bonds, executor, profile, qoi as qoi_mod
+from . import bonds, executor, impact, profile, qoi as qoi_mod
 from .compiler import sha256_file
 from .exodus import all_value_arrays, coords, element_all, element_var, nodal_vector_all
 
@@ -22,7 +22,7 @@ AX = {"x": 0, "y": 1, "z": 2}
 
 def extractor_version() -> dict:
     here = Path(__file__).parent
-    return {f: sha256_file(here / f) for f in ("qoi.py", "verifier.py", "bonds.py", "exodus.py")}
+    return {f: sha256_file(here / f) for f in ("qoi.py", "verifier.py", "bonds.py", "exodus.py", "impact.py")}
 
 
 def _ctx(run_dir: Path):
@@ -90,6 +90,9 @@ def verify(run_dir: str | Path, output_override: Path | None = None) -> dict:
         sha = sha256_file(out)
         R.append(_pf("R-RUN-03", rec["outputs"].get(out.name if output_override is None else "out.e") == sha,
                      recorded=rec["outputs"].get("out.e"), actual=sha))
+        if impact.is_impact(spec):
+            R += impact.verify(run_dir, spec, man, _res, _pf)
+            return _finish(run_dir, rec, R, write=output_override is None)
         X = coords(ds)
         P = np.loadtxt(run_dir / "points.txt", ndmin=2)
         order_ok = X.shape == P[:, :3].shape and float(np.abs(X - P[:, :3]).max()) == 0.0

@@ -203,7 +203,7 @@ def diagnose(ws: Workspace, arg: str) -> dict:
 # ---------------------------------------------------------------- guard
 
 PROTECTED_MANIFEST_KEYS = ("n_points", "points_bbox", "block_ids", "volume_sum", "horizon", "material", "damage",
-                           "precrack")
+                           "precrack", "horizon_other", "material_other", "damage_other", "contact", "filters", "block_counts")
 
 
 def _protected_values(spec: dict) -> dict:
