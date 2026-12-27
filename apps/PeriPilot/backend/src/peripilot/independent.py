@@ -119,8 +119,9 @@ def opinion(folder: Path, c: dict, value: dict) -> dict | None:
         a = int(np.argmax(b["size"]))
         ends = [l for l in p["loads"] if l["body"] == i and l["dir"] == "xyz"[a]]
         free = b["size"][a] - sum(l["size"][a] for l in ends)
-        move = sum(abs(l["value"][-1]) for l in L if l["dir"] == "xyz"[a] and isinstance(l["value"], list))
-        if free > 0 and move and all(l["size"][a] < .5 * b["size"][a] for l in ends):
+        # outwards is positive: ends that approach each other shorten the body, and it gets wider
+        move = sum(l["value"][-1] * np.sign(l["centre"][a] - b["centre"][a]) for l in L if l["dir"] == "xyz"[a] and isinstance(l["value"], list))
+        if free > 0 and abs(move) > 1e-9 * free and move > -free and all(l["size"][a] < .5 * b["size"][a] for l in ends):
             f = (1 + move / free) ** -b["material"]["nu"]
-            out = {"what": "均匀拉伸公式（只看量级）", "value": f, "off": abs(v - f) / max(1 - f, 1e-12), "limit": ROUGH}
-    return out and out | {"value": float(out["value"]), "off": round(out["off"], 4), "answer": v, "agrees": bool(out["off"] <= out["limit"])}
+            out = {"what": "均匀拉压公式（只看量级）", "value": f, "off": abs(v - f) / max(abs(1 - f), 1e-12), "limit": ROUGH}
+    return out and out | {"value": float(out["value"]), "off": round(float(out["off"]), 4), "answer": v, "agrees": bool(out["off"] <= out["limit"])}

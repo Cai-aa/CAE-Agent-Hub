@@ -86,7 +86,8 @@ def peri_ask_run(name: str, budget: int = 18, max_minutes: float = 60, timeout_s
     """Compute the confirmed request, check the result, and find out whether the answer holds by changing one thing at a time
     (at most `budget` extra runs, none expected to exceed `max_minutes`). Numerical settings are mended by itself, physics
     never. Interrupted? Call it again; finished runs are kept. Returns answer, verdict (accepted, rejected, unresolved), cause
-    (wrong_run, open_condition, sensitive, not_checked, independent, failed_checks, run_failed), checks and cost. Show `text`; never
+    (wrong_run, open_condition, sensitive, not_checked, independent, failed_checks, run_failed), checks, cost and
+    calibration_band (the load factor that equals the other fracture calibration; a note, it does not affect the verdict). Show `text`; never
     present a rejected or unresolved answer as firm. `accepted` does not mean that it agrees with an experiment."""
     return _peri("ask", "run", name, "--budget", budget, "--max-minutes", max_minutes, "--timeout", timeout_s, timeout=timeout_s * (budget + 2))
 
@@ -95,6 +96,14 @@ def peri_ask_run(name: str, budget: int = 18, max_minutes: float = 60, timeout_s
 def peri_ask_result(name: str) -> dict:
     """The stored result of a request, or how far it has come."""
     return _peri("ask", "result", name)
+
+
+@app.tool()
+def peri_ask_object(name: str, verdict: str, reason: str, value: dict[str, Any] | None = None) -> dict:
+    """You disagree with the result: say so here instead of telling the user another verdict on your own. `verdict` (accepted,
+    rejected, unresolved) and, if it differs, `value` are yours; `reason` is what you base it on. The result keeps its verdict and
+    shows both. Show the returned `text` to the user."""
+    return _peri("ask", "object", name, verdict, "--reason", reason, *_opt("--value", None if value is None else json.dumps(value, ensure_ascii=False)))
 
 
 @app.tool()
@@ -361,7 +370,7 @@ def peri_skill_show(name: str | None = None, file: str | None = None) -> dict:
 
 
 ALL_TOOLS = {name: f"{name.removeprefix('peri_').replace('_', ' ')}" for name in (
-    "peri_env_inspect", "peri_ask_new", "peri_ask_edit", "peri_ask_confirm", "peri_ask_run", "peri_ask_result", "peri_card_new", "peri_card_edit", "peri_card_confirm", "peri_card_run", "peri_card_trust", "peri_card_explain",
+    "peri_env_inspect", "peri_ask_new", "peri_ask_edit", "peri_ask_confirm", "peri_ask_run", "peri_ask_result", "peri_ask_object", "peri_card_new", "peri_card_edit", "peri_card_confirm", "peri_card_run", "peri_card_trust", "peri_card_explain",
     "peri_scene_new", "peri_scene_confirm", "peri_deck_audit", "peri_deck_repair", "peri_deck_run",
     "peri_deck_ask", "peri_deck_confirm", "peri_deck_trust",
     "peri_spec_new", "peri_spec_set", "peri_spec_show", "peri_spec_gaps", "peri_spec_recommend",
@@ -371,7 +380,7 @@ ALL_TOOLS = {name: f"{name.removeprefix('peri_').replace('_', ' ')}" for name in
 
 # One way through for a new conversation. The step-by-step tools stay available, unchanged, for PeriBench 1 and older
 # records: PERI_TOOLS=all.
-MAIN = ("peri_env_inspect", "peri_ask_new", "peri_ask_edit", "peri_ask_confirm", "peri_ask_run", "peri_ask_result",
+MAIN = ("peri_env_inspect", "peri_ask_new", "peri_ask_edit", "peri_ask_confirm", "peri_ask_run", "peri_ask_result", "peri_ask_object",
         "peri_deck_audit", "peri_kb_search", "peri_skill_show")
 TOOLS = ALL_TOOLS if os.environ.get("PERI_TOOLS") == "all" else {k: ALL_TOOLS[k] for k in MAIN}
 for _name in set(ALL_TOOLS) - set(TOOLS):

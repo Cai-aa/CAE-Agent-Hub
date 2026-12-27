@@ -79,7 +79,7 @@ def test_the_result_file_carries_answer_reason_cost_and_evidence(ws, monkeypatch
     real = decks._solve
     f = Fake(monkeypatch, d, lambda n: {"outcome": "crushed" if n == "calibration" else "cracked", "cracked_fraction": .1})
     out = ask.run(ws / "decks", "a")
-    assert out["verdict"] == "unresolved" and out["cause"] == "open_condition" and out["answer"]["outcome"] == "cracked" and "缺的是" in out["text"]
+    assert out["verdict"] == "unresolved" and out["cause"] == "open_condition" and out["answer"]["outcome"] == "cracked" and "一个断裂参数" in out["text"]
     assert out == ask.result(ws / "decks", "a") and out["format"] == ask.FORMAT and out["question"]["id"] == "breaks" and out["physics_changed"] == []
     assert {"solver_runs", "wall_s", "core_hours"} <= set(out["cost"]) and out["evidence"]["contract"] == C.load(d)["hash"] and "calibration" in f.seen
     assert real is decks._solve

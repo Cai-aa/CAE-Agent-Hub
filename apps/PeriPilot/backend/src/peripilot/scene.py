@@ -34,7 +34,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import bonds, clarify, contract, deck as dk, geometry, impact, intake, profile, questions
+from . import calibration, bonds, clarify, contract, deck as dk, geometry, impact, intake, profile, questions
 from .errors import PeriError
 
 SHAPES = {"box": 3, "cylinder": 2, "sphere": 1}
@@ -240,8 +240,30 @@ def check_stated(text: str, s: dict) -> dict:
     return ok
 
 
-def unused(text: str, quotes: list[str]) -> list[str]:
-    """Numbers with a unit that no quote covers."""
+UNIT = {"mm": 1e-3, "cm": 1e-2, "m": 1.0, "毫米": 1e-3, "厘米": 1e-2, "米": 1.0, "s": 1.0, "ms": 1e-3, "us": 1e-6, "µs": 1e-6, "秒": 1.0, "毫秒": 1e-3,
+        "微秒": 1e-6, "m/s": 1.0, "mpa": 1e6, "gpa": 1e9, "兆帕": 1e6}
+LENGTHS, TIMES = {"mm", "cm", "m", "毫米", "厘米", "米"}, {"s", "ms", "us", "µs", "秒", "毫秒", "微秒"}
+
+
+def _used(s: dict) -> dict:
+    """The values of the scene by kind. A number of the text that is one of them was used, even if the quote names another place."""
+    L = [x for b in s["bodies"] for x in b["size"] + ([b["crack"]["length"]] if b.get("crack") else [])]
+    L += [abs(a["distance"]) for a in s["actions"] if a.get("distance")] + [float(x) for a in s["actions"] for x in NUMBER.findall(str(a["where"]))]
+    v = [abs(a["speed"]) for a in s["actions"] if a.get("speed")]
+    fall = [abs(a["speed"]) ** 2 / (2 * 9.81) for a in s["actions"] if a["do"] == "throw" and a.get("speed")]
+    P = [abs(a["pressure"]) for a in s["actions"] if a.get("pressure")] + [x for b in s["bodies"] if isinstance(b["material"], dict) for k, x in b["material"].items() if k in ("E", "ft", "yield")]
+    return {"length": L + fall, "time": [s["duration"]] if s.get("duration") else [], "speed": v, "stress": P}
+
+
+def unused(text: str, quotes: list[str], s: dict | None = None) -> list[str]:
+    """Numbers with a unit that no quote covers and that are not a value of the scene `s`."""
+    have = _used(s) if s else {}
+
+    def used(m) -> bool:
+        x = re.fullmatch(r"([\d.]+)\s*(\D.*)", m[0])
+        u = x[2].lower()
+        kind = "length" if u in LENGTHS else "time" if u in TIMES else "speed" if u == "m/s" else "stress" if u in ("mpa", "gpa", "兆帕") else ""
+        return any(math.isclose(float(x[1]) * UNIT[u], y, rel_tol=.01) for y in have.get(kind, ()))
     low, cover = text.lower(), []
     for q in quotes:
         i = low.find(q.lower())
@@ -249,7 +271,7 @@ def unused(text: str, quotes: list[str]) -> list[str]:
             cover.append((i, i + len(q)))
             i = low.find(q.lower(), i + 1)
     pat = re.compile(r"\d+(?:\.\d+)?\s*(?:mm|cm|km|m/s|m|ms|us|µs|s|gpa|mpa|kg|kn|n|%|度|°|毫米|厘米|米|微秒|毫秒|秒|兆帕|公里|倍)", re.I)
-    return list(dict.fromkeys(m[0] for m in pat.finditer(text) if not any(a <= m.start() and m.end() <= b for a, b in cover)))
+    return list(dict.fromkeys(m[0] for m in pat.finditer(text) if not any(a <= m.start() and m.end() <= b for a, b in cover) and not used(m)))
 
 
 # ---------------------------------------------------------------- build
@@ -413,7 +435,8 @@ def build(s: dict, out: Path, grid: dict | None = None) -> dict:
             else:
                 raise PeriError("SPEC_SCHEMA", f"{b['name']} may break, but its material has no strength (ft) or fracture energy (G0)")
             if not b["crack"] and m.get("G0") and m.get("ft"):          # both can be defended for a body without a crack
-                chosen["other_calibration"][f"D {b['name']}"] = profile.s0_from_G0(m["G0"], m["E"], m["nu"], d)
+                chosen["other_calibration"][f"D {b['name']}"] = other = profile.s0_from_G0(m["G0"], m["E"], m["nu"], d)
+                chosen["bodies"][b["name"]]["load_factor"] = calibration.factor(s0, other)
             D["Damage Models"][f"D {b['name']}"] = {"Damage Model": "Critical Stretch", **profile.critical_stretch_params(s0)}
             bd["Damage Model"] = f"D {b['name']}"
             chosen["bodies"][b["name"]]["breaks_at"] = how
@@ -534,13 +557,17 @@ def describe(s: dict, ok: dict) -> tuple[list[str], list[str]]:
     yes, no = [], []
 
     def line(text: str, *paths: str):
-        (yes if all(any(p == q or p.startswith(q + ".") for q in ok) for p in paths) else no).append(text)
+        if all(any(p == q or p.startswith(q + ".") for q in ok) for p in paths):
+            return yes.append(text)
+        words = list(dict.fromkeys(w for q, w in ok.items() if any(q == p or q.startswith(p.rsplit(".", 1)[0] + ".") for p in paths)))
+        no.append(text + (f"（你说的是“{'”“'.join(words)}”，其余是我定的）" if words and paths[0].startswith("actions.") else ""))
 
     for i, b in enumerate(s["bodies"]):
         n = b["name"]
         L = [_mm(x) for x in b["size"]]
         line(f"{n}：{ {'box': '方块 ' + ' × '.join(L), 'cylinder': f'圆柱，直径 {L[0]}、长 ' + L[-1], 'sphere': '球，直径 ' + L[0]}[b['shape']]} 毫米", f"bodies.{i}.size")
-        line(f"{n} 的材料：{material(b['material'])[1]}", f"bodies.{i}.material")
+        own = b["material"] if isinstance(b["material"], dict) else {}
+        line(f"{n} 的材料：{material(b['material'])[1]}", *([f"bodies.{i}.material.{k}" for k in own if k != "like"] or [f"bodies.{i}.material"]))
         if b["crack"]:
             line(f"{n} 有一条从{WHEREZH[b['crack']['from']]}开始、长 {_mm(b['crack']['length'])} 毫米的裂纹", f"bodies.{i}.crack")
         if any(b["tilt"]):
@@ -560,6 +587,24 @@ def describe(s: dict, ok: dict) -> tuple[list[str], list[str]]:
     return yes, no
 
 
+CONSTANT = {"rho": "密度", "E": "弹性模量", "nu": "泊松比", "yield": "屈服应力", "G0": "断裂能", "ft": "强度"}
+
+
+def _source(card: dict, name: str) -> str:
+    """Who gave the constants of a body: the user, by their own words, the scene, or the table."""
+    i = next(k for k, b in enumerate(card["scene"]["bodies"]) if b["name"] == name)
+    m, shown = card["scene"]["bodies"][i]["material"], card["chosen"]["bodies"][name]
+    given = [k for k in CONSTANT if isinstance(m, dict) and k in m]
+    whole = f"bodies.{i}.material" in card["stated"]
+    said = [k for k in given if whole or f"bodies.{i}.material.{k}" in card["stated"]]
+    rest = [k for k in given if k not in said]
+    left = [k for k in ("rho", "E", "nu", "yield") if k in shown and k not in given]
+    out = ([f"你给的：{'、'.join(CONSTANT[k] for k in said)}"] if said else []) + ([f"我定的：{'、'.join(CONSTANT[k] for k in rest)}"] if rest else [])
+    if left or not given:
+        out.append(("其余是" if out else "") + "手册常用值，未标定")
+    return "；".join(out)
+
+
 def render(card: dict) -> str:
     c, (yes, no) = card["chosen"], card["lines"]
     q = card["question"]
@@ -568,7 +613,9 @@ def render(card: dict) -> str:
     L += ["", "**我替你定的**（不合适请告诉我）"] + [f"- {x}" for x in no]
     for n, b in c["bodies"].items():
         L.append(f"- {n} 的材料常数：密度 {b['rho']:g}，弹性模量 {b['E'] / 1e9:.4g} GPa，泊松比 {b['nu']:g}"
-                 + (f"，屈服应力 {b['yield'] / 1e6:g} 兆帕" if "yield" in b else "") + (f"；断裂按{b['breaks_at']}" if "breaks_at" in b else "") + "（手册常用值，未标定）")
+                 + (f"，屈服应力 {b['yield'] / 1e6:g} 兆帕" if "yield" in b else "") + (f"；断裂按{b['breaks_at']}" if "breaks_at" in b else "") + f"（{_source(card, n)}）")
+        if "load_factor" in b:
+            L.append(f"- {n} 的{calibration.before(b['load_factor'])}")
     big = {n: b for n, b in c["bodies"].items() if b.get("large")}
     if big:
         L.append(f"- {'、'.join(big)} 按大变形计算（{'精细算法，较慢' if FINE in [b['large'] for b in big.values()] else '普通算法：场景里有会断裂的物体，不能用精细算法'}）")
@@ -638,7 +685,7 @@ def new(decks: Path, name: str, text: str, scene: dict) -> dict:
             dk.save(d, tmp / "input.yaml")
             contract.save(_contract(s | {"question": {"id": c["question"]["id"], "body": c["names"][c["question"]["body"]]}}, ok, chosen, tmp / "input.yaml", text), tmp)
         card = {"status": "waiting_for_confirmation", "text": text, "question": c["question"] | {"body": c["names"][c["question"]["body"]]}, "scene": s, "stated": ok, "chosen": chosen,
-                "lines": describe(s, ok), "unused": unused(text, list(ok.values()))}
+                "lines": describe(s, ok), "unused": unused(text, list(ok.values()), s)}
         card["token"] = token(text, s, contract.load(tmp))
         (tmp / "scene.json").write_text(json.dumps(card, indent=1, ensure_ascii=False) + "\n")
         old = out / "scene.json"

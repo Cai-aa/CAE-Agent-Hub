@@ -328,6 +328,11 @@ def cmd_ask_run(a):
                    a.order, not a.no_mend, not a.no_trust, a.core_minutes)
 
 
+def cmd_ask_object(a):
+    from . import ask
+    return ask.dissent(_deck(a.name).parent, a.name, a.verdict, a.reason, json.loads(a.value) if a.value else None)
+
+
 def cmd_ask_result(a):
     from . import ask
     return ask.result(_deck(a.name).parent, a.name)
@@ -661,6 +666,7 @@ def build_parser() -> argparse.ArgumentParser:
         A("--np", type=int, default=4), A("--timeout", type=float, default=20000), A("--order", default="chance"), A("--no-mend", action="store_true"),
         A("--no-trust", action="store_true"), A("--core-minutes", type=float))
     add("ask", "result", cmd_ask_result, A("name"))
+    add("ask", "object", cmd_ask_object, A("name"), A("verdict"), A("--reason", required=True), A("--value"))
     add("spec", "new", cmd_spec_new, A("spec"), A("--id"))
     add("spec", "set", cmd_spec_set, A("spec"), A("path"), A("value", nargs="?"), A("--source", required=True),
         A("--status", default="confirmed"), A("--rule"), A("--unit"), A("--note"), A("--quote"), A("--rec"))

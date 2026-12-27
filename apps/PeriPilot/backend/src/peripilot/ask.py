@@ -16,7 +16,7 @@ import time
 from pathlib import Path
 from typing import Callable
 
-from . import __version__, card, card_scene, contract, deck as dk, decks, executor, intake, probe, questions, scene, trust
+from . import __version__, calibration, card, card_scene, contract, deck as dk, decks, executor, intake, probe, questions, scene, trust
 from .errors import PeriError
 
 FILE = "result.json"
@@ -92,7 +92,7 @@ def _build(folder: Path, name: str, c: dict) -> dict:
     if "dims" in p:
         p["dims"] = [p["values"]["width"], p["values"]["height"], p["values"]["thickness"]]
     body = card.render(c, questions.QUESTIONS[q["id"]]["zh"])
-    extra = [x.replace("main", "它") for x in chosen["notes"] if "尺寸" in x]
+    extra = [x.replace("main", "它") for x in chosen["notes"] if "尺寸" in x] + [calibration.before(b["load_factor"]) for b in chosen["bodies"].values() if "load_factor" in b]
     return {"status": rec["status"], "deck": name, "token": rec["token"], "question": rec["question"], "text": body + ("\n\n" + "；".join(extra) if extra else "")}
 
 
@@ -151,7 +151,7 @@ def run(folder: Path, name: str, budget: int = 18, max_minutes: float = decks.MA
     checks = [x for e in r["earlier"] for x in e["actions"]] + r["actions"]
     return save(d, {"status": "answered", "answer": r["value"], "verdict": r["verdict"], "cause": r.get("cause"), "shares": r.get("shares"),
                     "reason": r["reason"], "parts": r["parts"], "missing": {m: r["skipped"].get(m, "") for m in r["missing"]}, "unchecked": r["unchecked"],
-                    "independent": r.get("independent"), "left": r.get("left"), "text": r["text"], "replaced": [e["replaced_with"] for e in r["earlier"]], "checks": checks,
+                    "independent": r.get("independent"), "calibration_band": r.get("calibration_band"), "left": r.get("left"), "text": r["text"], "replaced": [e["replaced_with"] for e in r["earlier"]], "checks": checks,
                     "physics_changed": contract.compare(c, k, ("t_final",)), "numerics": k["numerics"]} | _common(d, c, checks))
 
 
@@ -190,7 +190,42 @@ def _common(d: Path, c: dict, checks: list) -> dict:
                          "folder": str(d), "finished_at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}}
 
 
+def _with_objections(r: dict) -> str:
+    """The text of the result with the objections to this very answer below it."""
+    zh = {"accepted": "可信", "rejected": "不可信", "unresolved": "不能确定"}
+    now = [o for o in r["objections"] if o["about"] == {"answer": r["answer"], "verdict": r["verdict"]}]
+    base = r["text"].split(MARK)[0]
+    return base + "".join(f"{MARK if not i else ''}- 固定程序：{zh[r['verdict']]}；大模型：{zh[o['verdict']]}" + (f"，它的答案是 {json.dumps(o['value'], ensure_ascii=False)}" if o["value"] is not None else "")
+                          + f"。理由：{o['reason']}\n" for i, o in enumerate(now))
+
+
+MARK = "\n\n**大模型有不同意见**（上面的结论没有改）：\n"
+REASON = 10             # characters a reason needs at least
+
+
+def dissent(folder: Path, name: str, verdict: str, reason: str, value: dict | None = None) -> dict:
+    """The language model disagrees: written beside the result, with its reason. The verdict and the answer stay."""
+    r = result(folder, name)
+    if r.get("status") != "answered":
+        raise PeriError("USAGE", f"{name} has no answer yet")
+    if verdict not in ("accepted", "rejected", "unresolved"):
+        raise PeriError("USAGE", "verdict is accepted, rejected or unresolved")
+    if len(reason.strip()) < REASON:
+        raise PeriError("USAGE", "an objection needs a reason")
+    if verdict == r["verdict"] and value in (None, r["answer"]):
+        raise PeriError("USAGE", "this is what the result already says")
+    r.setdefault("objections", []).append({"verdict": verdict, "value": value, "reason": reason.strip(), "at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+                                           "about": {"answer": r["answer"], "verdict": r["verdict"]}})
+    r["text"] = _with_objections(r)
+    return save(folder / name, r)
+
+
 def save(d: Path, r: dict) -> dict:
+    old = json.loads((d / FILE).read_text()) if (d / FILE).is_file() else {}
+    if old.get("objections") and "objections" not in r:         # computed again: the record stays
+        r["objections"] = old["objections"]
+        if r["status"] == "answered":
+            r["text"] = _with_objections(r)
     (d / FILE).write_text(json.dumps(r, indent=1, ensure_ascii=False) + "\n")
     return r
 

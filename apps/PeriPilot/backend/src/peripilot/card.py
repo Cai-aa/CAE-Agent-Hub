@@ -165,7 +165,7 @@ def parse(text: str) -> dict:
             put("width", v, s[0])
         elif re.search(r"高|长|tall|high|long", near + post[:2], re.I):
             put("height", v, s[0])
-        else:                                   # "a 10 cm plate", "10 厘米见方": a square plate
+        elif not re.search(r"上下|左右|两端|两头|两边|各|夹|\bgrip|\bclamp|\beach|\bends?\b", near + post[:8], re.I):      # "a 10 cm plate", "10 厘米见方": a square plate
             put("width", v, s[0]), put("height", v, s[0])
     return said
 
@@ -180,7 +180,10 @@ def check_said(text: str, said: dict, keys: tuple = CARD_KEYS) -> dict:
         if not quote or quote.lower() not in text.lower():
             raise PeriError("SPEC_PROVENANCE", f"{slot}: the quote is not in the user's request", slot=slot, quote=quote)
         if slot == "material":
-            hit = _find_material(quote)
+            hit, known = _find_material(quote), _find_material(str(value))
+            if not known:
+                raise PeriError("SPEC_PROVENANCE", f"this entry knows {sorted(_materials())}, not {value!r}; describe the case as a scene", slot=slot)
+            value = known[0] if value not in _materials() else value
             if value not in _materials() or not hit or hit[0] != value:
                 raise PeriError("SPEC_PROVENANCE", f"material {value!r} is not what {quote!r} says", slot=slot)
         elif (special := ci.check_special(slot, value, quote)) is not None:

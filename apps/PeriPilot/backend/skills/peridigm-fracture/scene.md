@@ -16,7 +16,8 @@ For `peri_ask_new(name, text, scene=...)`: `text` is the user's description verb
 
 - **shape**: box [Lx, Ly, Lz] | cylinder [diameter, length] with "axis" | sphere [diameter]. Lengths in metres.
 - **where**: all | left right (x) | front back (y) | bottom top (z) | rim (the edge band of the two larger sides) | middle_top,
-       middle_bottom (a strip across, for bending) | an expression in x, y, z in metres, in the body's own axes.
+       middle_bottom (a strip across, for bending) | an expression in x, y, z in metres, in the body's own axes,
+       with and, or, not, abs( ), < <= > >=: "abs(x) > 0.031 and z < -0.004".
 - **do**:    hold (all directions, or "dir") | move ("distance" by the end, smoothly) | pull ("speed", constant) | throw (initial
        "speed", whole body) | press ("pressure" on an end, ramped up over the first tenth of the time).
 

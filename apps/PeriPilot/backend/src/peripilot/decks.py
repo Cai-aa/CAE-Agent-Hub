@@ -15,7 +15,7 @@ import time
 from pathlib import Path
 from typing import Callable
 
-from . import config, contract, executor, independent, intake, probe, questions, trust
+from . import calibration, config, contract, executor, independent, intake, probe, questions, trust
 from .errors import PeriError
 
 REFINE = ("longer", "slower", "time_step", "spacing")       # a contradiction by these is mended by adopting the better run
@@ -28,7 +28,7 @@ KEEP = ("time_step", "longer", "slower")         # passed on one grid of a serie
 LEVELS = 2                                      # refinements a number needs before it is accepted; a class needs one
 MENDED = {"longer": "原来算得不够久，事情还没结束", "slower": "原来加载太快，惯性影响了结果", "time_step": "原来的时间步太粗", "spacing": "原来的网格太粗"}
 WHY = {"nudge": "只把物体挪动不到一个点距，结论就变了。这个挪动在物理上没有意义，说明结果对微小变化敏感，不能只给一个答案。",
-       "calibration": "两种都说得通的断裂标定，给出了不同的结局。缺的是材料的断裂数据：请给出这种材料的实测强度或断裂能，说明以哪个为准。"}
+       "calibration": "两种都说得通的断裂标定，给出了不同的结局。原因是这个模型只有一个断裂参数：按强度定就保证不了断裂能，按断裂能定就保证不了强度；作用范围比材料的特征长度大得多时，两者差得最远。只补测材料数据不能消除这个分歧。请说明这个问题更看重强度还是断裂能。"}
 PART = {"cracked_fraction": ("裂开的比例", lambda x: f"{100 * x:.1f}%"), "peak_force": ("最大的力", lambda x: f"{float(f'{x:.3g}'):.10g} 牛"),
         "first_damage": ("最早的损伤", lambda x: "没有损伤" if x is None else f"{x:.3g} 秒"), "speed_out": ("最后的速度", lambda x: f"{x:.3g} 米/秒"),
         "length": ("长度是原来的", lambda x: f"{x:.3f} 倍"), "middle_width": ("中段宽度是原来的", lambda x: f"{x:.3f} 倍"), "widest": ("最宽处是原来的", lambda x: f"{x:.3f} 倍")}
@@ -304,6 +304,9 @@ def verify(deck: str | Path, budget: int = 18, max_minutes: float = MAX_MINUTES,
                     skipped[m] = e.message or e.code
             r |= {"earlier": past, "skipped": {k: v for k, v in skipped.items() if k in r["missing"]}, "question": c["question"], "case_folder": str(best),
                   "unchecked": list(dict.fromkeys(x["text"] for x in ex.get("checks", []) if x["status"] == "UNKNOWN"))}
+            if b := calibration.of(c):
+                a = next((a for a in r["actions"] if a["action"] == "calibration" and a["value"] is not None), None)
+                r["calibration_band"] = b | {"agrees": None if a is None else main not in a.get("changed", [])}
             r["text"] = text(c, r)
             (base / "trust.json").write_text(json.dumps(r, indent=1, ensure_ascii=False) + "\n")
             return r
@@ -349,6 +352,8 @@ def text(c: dict, r: dict) -> str:
         L += ["", f"网格再加密下去，这个数估计还会变 {PART[main][1](r['left'][main])}左右。" if main == "peak_force" else f"网格再加密下去，这个数估计还会变 {r['left'][main]:.2g} 左右。"]
     if o := r.get("independent"):
         L += ["", f"**另一种方法核对**：{o['what']}给出 {PART[main][1](o['value'])}，" + ("和上面的结果相差不大。" if o["agrees"] else "和上面的结果相差太大。")]
+    if (b := r.get("calibration_band")) and (note := calibration.after(b, b["agrees"])):
+        L += ["", f"**断裂标定**：{note}"]
     if r.get("unchecked"):
         L += ["", "**自检里没能检查的：** " + "；".join(r["unchecked"])]
     L += ["", "**查了什么**"]

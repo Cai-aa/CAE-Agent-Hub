@@ -17,8 +17,9 @@ from the run itself and from diagnostic runs that change ONE thing:
 The controller picks the open requirement with the largest chance of a contradiction per cost, runs it through `probe`, compares,
 and stops at the first of: a contradiction, nothing open (accepted), no affordable action (unresolved). What a contradiction
 means depends on what was changed. A finer or longer calculation that gives another answer shows that THIS result is
-wrong: rejected. An equally defensible calibration that gives another answer shows that a condition is open: unresolved, and
-the user has to supply it. A shift that cannot matter and still gives another answer shows that the answer is sensitive to
+wrong: rejected. An equally defensible calibration that gives another answer shows that a modelling choice is open: unresolved. The
+bond law has one fracture parameter and cannot meet strength and fracture energy together, least of all at a horizon that is large
+compared with E G0 / ft^2; measured data alone do not settle it. A shift that cannot matter and still gives another answer shows that the answer is sensitive to
 nothing in particular: unresolved, and the shares of the outcomes are the honest reply. `cause` names which of these it is.
 Agreement is not proof: a few levels can agree by accident. `accepted` means the declared checks were met, no more.
 """

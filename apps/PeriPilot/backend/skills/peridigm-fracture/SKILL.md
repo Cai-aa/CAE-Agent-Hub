@@ -31,10 +31,13 @@ the user's language.
    | accepted | | the answer held in every check; that is not agreement with an experiment |
    | rejected | wrong_run | a better calculation gave another answer, and the limits for mending are used up |
    | rejected | failed_checks, run_failed | the calculation itself is not usable |
-   | unresolved | open_condition | two defensible material calibrations disagree: a measured value is needed, say which |
+   | unresolved | open_condition | two defensible calibrations disagree, because the model has one fracture parameter: pass on the note **断裂标定** in `text` (the other calibration acts like the load times a known factor). Recommend a calibration only if that note does |
    | unresolved | sensitive | changes without physical meaning turn the answer over: give the shares, not one answer |
    | unresolved | not_checked | what was not checked and how long it would take |
    | unresolved | independent | a second method gives a clearly different number: show both |
+
+6. If you do not agree with the verdict, call `peri_ask_object` with your own verdict and the reason, and show the returned `text`.
+   It contains both. Never replace the verdict of the result by yours without it.
 
 ## Rules
 
