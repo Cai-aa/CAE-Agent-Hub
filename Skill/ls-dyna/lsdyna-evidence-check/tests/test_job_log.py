@@ -456,8 +456,12 @@ class JobLogCheckerTests(unittest.TestCase):
         if os.name == "nt":
             result = self.check_job(run_dir, required_logs=("d3hsp",))
         else:
-            with mock.patch("job_log.os.name", "nt"):
-                result = self.check_job(run_dir, required_logs=("d3hsp",))
+            # Patch only this module's OS view, not the global os module
+            # used by pathlib. Use the existing spelling first so this
+            # tests deduplication even on a case-sensitive filesystem.
+            with mock.patch("job_log.os", wraps=os) as job_os:
+                job_os.name = "nt"
+                result = self.check_job(run_dir, required_logs=("D3HSP", "d3hsp"))
 
         self.assertEqual(result["overallStatus"], "PASS")
         self.assertEqual(result["exitCode"], 0)
