@@ -1,0 +1,18 @@
+# SYNTHETIC OFFLINE DEMO - NOT NATIVE LS-DYNA OUTPUT
+# unknown_run example: missing hourglass energy field requested in results_spec.json
+# Units: time=ms, energy=N*mm
+
+ dt of cycle      1 is controlled by time step size
+ time...........................   0.00000E+00
+ kinetic energy.................   0.00000E+00
+ internal energy................   0.00000E+00
+ external work..................   0.00000E+00
+ total energy...................   0.00000E+00
+
+ dt of cycle     50 is controlled by time step size
+ time...........................   5.00000E-01
+ kinetic energy.................   0.00000E+00
+ internal energy................   5.00000E+02
+ external work..................   5.00000E+02
+ total energy...................   5.00000E+02
+ energy ratio...................   1.00000E+00

@@ -1,0 +1,26 @@
+{
+  "seed": 2026,
+  "units": {
+    "force": "N",
+    "displacement": "mm",
+    "time": "ms",
+    "stress": "MPa"
+  },
+  "maxRuns": 6,
+  "parameters": [
+    {
+      "name": "youngs_modulus",
+      "unit": "MPa",
+      "min": 190000.0,
+      "max": 230000.0,
+      "values": [200000.0, 210000.0]
+    },
+    {
+      "name": "coupon_thickness",
+      "unit": "mm",
+      "min": 0.5,
+      "max": 2.0,
+      "steps": 3
+    }
+  ]
+}

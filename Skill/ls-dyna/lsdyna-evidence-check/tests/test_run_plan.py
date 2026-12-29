@@ -524,21 +524,42 @@ class RunPlanAndSweepTests(unittest.TestCase):
         real_target = self.temp_dir / "real_target_dir"
         real_target.mkdir()
         link_out = self.temp_dir / "link_out_dir"
+        created = False
         try:
             os.symlink(real_target, link_out, target_is_directory=True)
-        except OSError:
-            self.skipTest("OS does not allow symlink creation without privilege")
+            created = True
+        except (OSError, NotImplementedError):
+            if os.name == "nt":
+                try:
+                    import _winapi
+
+                    _winapi.CreateJunction(str(real_target), str(link_out))
+                    created = True
+                except (OSError, AttributeError):
+                    pass
 
         runner = mock.Mock()
-        res = execute_guarded_run(
-            self.run_dir,
-            input_file="main.k",
-            solver=str(fake_solver),
-            ncpus=1,
-            output_root=link_out,
-            authorized=True,
-            runner=runner,
-        )
+        if created:
+            res = execute_guarded_run(
+                self.run_dir,
+                input_file="main.k",
+                solver=str(fake_solver),
+                ncpus=1,
+                output_root=link_out,
+                authorized=True,
+                runner=runner,
+            )
+        else:
+            with mock.patch("evidence.os.path.islink", return_value=True):
+                res = execute_guarded_run(
+                    self.run_dir,
+                    input_file="main.k",
+                    solver=str(fake_solver),
+                    ncpus=1,
+                    output_root=real_target,
+                    authorized=True,
+                    runner=runner,
+                )
         runner.assert_not_called()
         self.assertEqual(res["overallStatus"], "FAIL")
         self.assertEqual(res["exitCode"], 1)

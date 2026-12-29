@@ -1,0 +1,18 @@
+{
+  "requiredCards": [
+    "*CONTROL_TERMINATION",
+    "*CONTROL_ENERGY",
+    "*DATABASE_GLSTAT",
+    "*DATABASE_NODOUT",
+    "*DATABASE_BNDOUT"
+  ],
+  "expectedMaterials": [
+    "*MAT_ELASTIC"
+  ],
+  "requiredParameters": [
+    {
+      "card": "*MAT_ELASTIC",
+      "contains": "210000.0"
+    }
+  ]
+}

@@ -1,6 +1,8 @@
 # `lsdyna-evidence-check`
 
-Read-only, install-free Python CLI (3.10+ standard library only) that inspects LS-DYNA job logs (`d3hsp`, `messag`, `mes[0-9]+`, and explicit `--required-log` paths) under a restricted ASCII grammar and emits deterministic JSON evidence conforming to [`references/evidence-schema.json`](references/evidence-schema.json).
+Read-only, install-free Python CLI (3.10+ standard library only) for evidence-first LS-DYNA workflows: deck preflight (`deck`), dry-run execution and sweep planning (`run-plan`, `sweep-plan`), job log verification (`job`), and ASCII numerical result checks (`results`). Emits deterministic JSON evidence conforming to [`references/evidence-schema.json`](references/evidence-schema.json) under the restricted ASCII grammar `lsdyna-ascii-restricted-v1`.
+
+See [`SKILL.md`](SKILL.md) for the complete 7-stage workflow router and [`examples/elastic-tensile-coupon/README.md`](examples/elastic-tensile-coupon/README.md) for the offline synthetic end-to-end demo (`pass_run/`, `fail_run/`, `unknown_run/`).
 
 ## Usage
 

@@ -1,0 +1,28 @@
+# SYNTHETIC OFFLINE DEMO - NOT NATIVE LS-DYNA OUTPUT
+# Node 101 is the tracked gauge node; Node 10 is unrelated
+# Units: time=ms, displacement=mm
+
+ nodal print out for time step       1  ( at time  0.00000E+00 )
+  nodal point   x-disp       y-disp       z-disp
+           10   0.00000E+00  0.00000E+00  0.00000E+00
+          101   0.00000E+00  0.00000E+00  0.00000E+00
+
+ nodal print out for time step      25  ( at time  2.50000E-01 )
+  nodal point   x-disp       y-disp       z-disp
+           10   9.90000E+01  0.00000E+00  0.00000E+00
+          101   5.00000E-01  0.00000E+00  0.00000E+00
+
+ nodal print out for time step      50  ( at time  5.00000E-01 )
+  nodal point   x-disp       y-disp       z-disp
+           10   9.90000E+01  0.00000E+00  0.00000E+00
+          101   1.00000E+00  0.00000E+00  0.00000E+00
+
+ nodal print out for time step      75  ( at time  7.50000E-01 )
+  nodal point   x-disp       y-disp       z-disp
+           10   9.90000E+01  0.00000E+00  0.00000E+00
+          101   1.50000E+00  0.00000E+00  0.00000E+00
+
+ nodal print out for time step     100  ( at time  1.00000E+00 )
+  nodal point   x-disp       y-disp       z-disp
+           10   9.90000E+01  0.00000E+00  0.00000E+00
+          101   2.00000E+00  0.00000E+00  0.00000E+00

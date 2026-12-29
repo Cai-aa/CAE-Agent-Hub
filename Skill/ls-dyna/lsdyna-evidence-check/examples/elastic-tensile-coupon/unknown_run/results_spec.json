@@ -1,0 +1,14 @@
+{
+  "units": {
+    "time": "ms",
+    "energy": "N*mm",
+    "displacement": "mm",
+    "force": "N"
+  },
+  "glstat": {
+    "file": "glstat",
+    "energyRatioMin": 0.95,
+    "energyRatioMax": 1.05,
+    "maxHourglassToInternalRatio": 0.05
+  }
+}

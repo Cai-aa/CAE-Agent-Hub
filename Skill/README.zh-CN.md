@@ -16,7 +16,7 @@
 | `abaqus/reference` | 可配合 Abaqus 使用的通用 FEA 和 FEniCS 参考 skills。 |
 | `CST` | 配合 CST MCP 使用的 CST Studio Suite 电磁仿真流程 skills。 |
 | `fep-agent-hub` | FreeCAD、Elmer FEM、ParaView 证据优先协同 Skill，包含 6 个已验证 CAE profile。 |
-| `ls-dyna` | 证据优先的 LS-DYNA 工作流 skills，包含只读作业日志校验工具。 |
+| `ls-dyna` | 无需本地求解器、证据优先的 LS-DYNA 工作流 skill（`deck`、`run-plan`、`sweep-plan`、`job`、`results`），含确定性 JSON 输出与离线合成示例。 |
 
 完整索引、上游来源和客户端使用方法见 [abaqus/README.zh-CN.md](abaqus/README.zh-CN.md)。
 CST workflow skills 见 [CST/README.zh-CN.md](CST/README.zh-CN.md)。

@@ -121,6 +121,8 @@ def _check_type(value: Any, expected: str) -> str | None:
         return None if isinstance(value, str) else f"expected string, got {type(value).__name__}"
     if expected == "integer":
         return None if (isinstance(value, int) and not isinstance(value, bool)) else f"expected integer, got {type(value).__name__}"
+    if expected == "number":
+        return None if (isinstance(value, (int, float)) and not isinstance(value, bool)) else f"expected number, got {type(value).__name__}"
     if expected == "boolean":
         return None if isinstance(value, bool) else f"expected boolean, got {type(value).__name__}"
     if expected == "null":
