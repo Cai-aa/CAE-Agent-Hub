@@ -206,7 +206,7 @@ def make_evidence(
     sha256: str | None = None,
     line: int | None = None,
     excerpt: str | None = None,
-    actual_value: str | int | bool | None = None,
+    actual_value: str | int | float | bool | None = None,
 ) -> dict[str, Any]:
     safe_path = relative_path if (relative_path is not None and is_safe_relative_posix(relative_path)) else None
     safe_excerpt = sanitize_text(excerpt) if excerpt is not None else None
@@ -225,8 +225,8 @@ def make_check(
     check_id: str,
     status: str,
     *,
-    expected: str | int | bool | None,
-    actual: str | int | bool | None,
+    expected: str | int | float | bool | None,
+    actual: str | int | float | bool | None,
     reason: str,
     evidence: list[dict[str, Any]],
 ) -> dict[str, Any]:
@@ -291,9 +291,10 @@ def build_result(
     checks: list[dict[str, Any]],
     warnings: list[dict[str, Any]],
     result_inventory: list[dict[str, Any]],
+    metrics: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     unique_checked = sorted({p for p in checked_files if is_safe_relative_posix(p)})
-    return {
+    payload: dict[str, Any] = {
         "schemaVersion": SCHEMA_VERSION,
         "tool": TOOL_NAME,
         "command": command,
@@ -311,6 +312,9 @@ def build_result(
         "warnings": warnings,
         "resultInventory": result_inventory,
     }
+    if metrics is not None:
+        payload["metrics"] = metrics
+    return payload
 
 
 def dumps_canonical(payload: dict[str, Any]) -> str:

@@ -12,10 +12,10 @@
       "const": "lsdyna-evidence-check"
     },
     "command": {
-      "const": "job"
+      "enum": ["job", "results"]
     },
     "workflowStage": {
-      "const": "job_evidence_check"
+      "enum": ["job_evidence_check", "results_evidence_check", "cli_argument_validation"]
     },
     "overallStatus": {
       "$ref": "#/$defs/status"
@@ -71,6 +71,9 @@
       "items": {
         "$ref": "#/$defs/entry"
       }
+    },
+    "metrics": {
+      "type": "object"
     }
   },
   "$defs": {
@@ -114,7 +117,7 @@
       }
     },
     "scalar": {
-      "type": ["string", "integer", "boolean", "null"]
+      "type": ["string", "integer", "number", "boolean", "null"]
     },
     "evidence": {
       "type": "object",
@@ -205,7 +208,7 @@
           "$ref": "#/$defs/path"
         },
         "role": {
-          "enum": ["log", "expected_output"]
+          "enum": ["log", "expected_output", "glstat", "nodout", "bndout", "reference"]
         },
         "exists": {
           "anyOf": [

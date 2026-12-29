@@ -1,0 +1,8 @@
+# SYNTHETIC OFFLINE FIXTURE - NOT NATIVE LS-DYNA OR EXPERIMENTAL DATA
+# unit_time=ms unit_displacement=mm unit_force=N
+time,displacement,force
+0.0,0.0,0.0
+0.25,0.5,500.0
+0.5,1.0,1000.0
+0.75,1.5,1500.0
+1.0,2.0,2000.0

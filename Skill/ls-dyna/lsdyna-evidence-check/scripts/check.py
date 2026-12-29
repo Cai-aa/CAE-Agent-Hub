@@ -22,11 +22,12 @@ from evidence import (  # noqa: E402
     sanitize_text,
 )
 from job_log import check_job  # noqa: E402
+from results import SpecValidationError, check_results, load_spec  # noqa: E402
 
 
-def _emit_cli_error(message: str) -> NoReturn:
+def _emit_cli_error(message: str, *, command: str = "job") -> NoReturn:
     payload = build_result(
-        command="job",
+        command=command,
         workflow_stage="cli_argument_validation",
         overall_status=Outcome.UNKNOWN.value,
         solver_status=Outcome.NOT_RUN.value,
@@ -50,8 +51,10 @@ def _emit_cli_error(message: str) -> NoReturn:
 
 
 class _JsonArgumentParser(argparse.ArgumentParser):
+    _active_command: str = "job"
+
     def error(self, message: str) -> NoReturn:
-        _emit_cli_error(message)
+        _emit_cli_error(message, command=self._active_command)
 
 
 def _positive_int(raw: str) -> int:
@@ -115,23 +118,86 @@ def _build_parser() -> _JsonArgumentParser:
         action="store_true",
         help="Emit structured JSON output (default behavior).",
     )
+
+    results_parser = subparsers.add_parser(
+        "results",
+        help="Check LS-DYNA ASCII result files (GLSTAT, NODOUT, BNDOUT) and optional reference CSV.",
+    )
+    results_parser.add_argument(
+        "--run-dir",
+        required=True,
+        help="Path to the LS-DYNA run directory to inspect read-only.",
+    )
+    results_parser.add_argument(
+        "--spec",
+        required=True,
+        help="Path to JSON specification declaring explicit units, files, IDs, and thresholds.",
+    )
+    results_parser.add_argument(
+        "--export-csv",
+        default=None,
+        help="Optional output CSV path for paired force-displacement series.",
+    )
+    results_parser.add_argument(
+        "--max-file-bytes",
+        type=_positive_int,
+        default=DEFAULT_MAX_FILE_BYTES,
+        help=f"Per-file read budget in bytes (default: {DEFAULT_MAX_FILE_BYTES}).",
+    )
+    results_parser.add_argument(
+        "--max-total-bytes",
+        type=_positive_int,
+        default=DEFAULT_MAX_TOTAL_BYTES,
+        help=f"Cumulative read budget in bytes (default: {DEFAULT_MAX_TOTAL_BYTES}).",
+    )
+    results_parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Emit structured JSON output (default behavior).",
+    )
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    raw_argv = list(argv) if argv is not None else sys.argv[1:]
     parser = _build_parser()
-    args = parser.parse_args(list(argv) if argv is not None else None)
+    if raw_argv and raw_argv[0] in ("job", "results"):
+        _JsonArgumentParser._active_command = raw_argv[0]
+    else:
+        _JsonArgumentParser._active_command = "job"
+    args = parser.parse_args(raw_argv)
 
     if args.command == "job":
         run_dir = Path(args.run_dir)
         if not run_dir.exists() or not run_dir.is_dir():
-            _emit_cli_error("Provided --run-dir does not exist or is not a directory.")
+            _emit_cli_error("Provided --run-dir does not exist or is not a directory.", command="job")
 
         result = check_job(
             run_dir,
             required_logs=args.required_log,
             expected_outputs=args.expected_output,
             expected_mpp_ranks=args.expected_mpp_ranks,
+            max_file_bytes=args.max_file_bytes,
+            max_total_bytes=args.max_total_bytes,
+        )
+        sys.stdout.write(dumps_canonical(result))
+        return int(result["exitCode"])
+
+    if args.command == "results":
+        run_dir = Path(args.run_dir)
+        if not run_dir.exists() or not run_dir.is_dir():
+            _emit_cli_error("Provided --run-dir does not exist or is not a directory.", command="results")
+
+        try:
+            spec = load_spec(Path(args.spec))
+        except SpecValidationError as exc:
+            _emit_cli_error(str(exc), command="results")
+
+        export_path = Path(args.export_csv) if args.export_csv else None
+        result = check_results(
+            run_dir,
+            spec=spec,
+            export_csv=export_path,
             max_file_bytes=args.max_file_bytes,
             max_total_bytes=args.max_total_bytes,
         )

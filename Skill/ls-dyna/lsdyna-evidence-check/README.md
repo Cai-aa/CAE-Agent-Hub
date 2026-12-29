@@ -6,9 +6,48 @@ Read-only, install-free Python CLI (3.10+ standard library only) that inspects L
 
 ```text
 python -B Skill/ls-dyna/lsdyna-evidence-check/scripts/check.py job --run-dir <path> [options]
+python -B Skill/ls-dyna/lsdyna-evidence-check/scripts/check.py results --run-dir <path> --spec <spec.json> [--export-csv <out.csv>] [options]
 ```
 
-### Options
+### `results` spec example
+
+```json
+{
+  "units": {
+    "time": "ms",
+    "energy": "N*mm",
+    "displacement": "mm",
+    "force": "N"
+  },
+  "glstat": {
+    "file": "glstat_elastic.txt",
+    "energyRatioMin": 0.99,
+    "energyRatioMax": 1.01,
+    "maxHourglassToInternalRatio": 0.02
+  },
+  "nodout": {
+    "file": "nodout_elastic.txt",
+    "nodeId": 101,
+    "channel": "x_disp"
+  },
+  "bndout": {
+    "file": "bndout_elastic.txt",
+    "boundaryId": 1,
+    "channel": "x_force"
+  },
+  "pairing": {
+    "alignmentMethod": "exact"
+  },
+  "reference": {
+    "file": "reference_force_disp.csv",
+    "maxRmse": 1.0,
+    "maxMae": 1.0,
+    "maxAbsError": 2.0
+  }
+}
+```
+
+### Options (`job`)
 
 | Flag | Description |
 | --- | --- |

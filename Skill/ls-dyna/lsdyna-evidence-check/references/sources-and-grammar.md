@@ -46,3 +46,36 @@ The last observed rank cannot establish the intended process count. Missing
 required logs and incomplete expected ranks fail. Other missing banners,
 undecodable or over-budget data and missing or empty requested outputs leave
 the job unknown unless a definite failure wins.
+
+## M2 ASCII result grammar (`results` subcommand)
+
+The `results` subcommand parses strictly scoped, read-only UTF-8 ASCII files
+referenced inside a user-supplied JSON `--spec`. Units must be declared
+explicitly in `spec.units`; magnitudes are never used to infer units, and no
+universal energy ratio or hourglass thresholds are hardcoded.
+
+- **GLSTAT** ([energy data](https://lsdyna.ansys.com/energy-data-2/),
+  [total energy](https://lsdyna.ansys.com/total-energy-2/)): dotted-label
+  (`label.... value`, `:` or `=`) time blocks.
+  - Energy ratio formula: `total_energy / (initial_total_energy + external_work)`.
+  - Zero/near-zero denominator steps (e.g. `t = 0`) are counted separately from
+    active steps; all-zero or negative denominators report `UNKNOWN`.
+  - Hourglass ratio: `hourglass_energy / internal_energy` for steps with
+    `internal_energy > 0`. Missing hourglass field when threshold requested
+    reports `UNKNOWN`.
+- **NODOUT / BNDOUT**: time block headers (`( at time <val> )` or `time = <val>`)
+  followed by header-driven column names normalized to `snake_case` (no fixed
+  column offsets) and data rows matched by exact integer ID in column 0.
+- **Time alignment & pairing**: default `"exact"` fails on any timestamp
+  mismatch (never truncates/zips). Explicit `"linear_interpolation"` interpolates
+  strictly within overlapping measured support and refuses to extrapolate.
+- **Reference CSV comparison**: reads `# unit_<dim>=<unit>` metadata, rejects
+  incompatible units without silent conversion, and computes generic error
+  metrics (`rmse`, `mae`, `maxAbsError`, `peakDiff`, `peakTimeDiff`). No
+  ISO 18571 rating is claimed. `physicalValidation` always remains `"NOT_RUN"`.
+
+Hand-calculated synthetic fixtures under `tests/fixtures/results/` exercise a
+linear elastic coupon ($k = 1000\text{ N/mm}$, $u = [0, 0.5, 1.0, 1.5, 2.0]\text{ mm}$,
+$t = [0, 0.25, 0.5, 0.75, 1.0]\text{ ms}$, $E_{\text{int}} = W_{\text{ext}} = \frac{1}{2} k u^2$,
+$E_{\text{hg}}/E_{\text{int}} = 0.01$, $F = 1000 u$). They verify parser math
+only and provide no native solver or physical validation.
