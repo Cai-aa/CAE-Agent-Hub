@@ -1,0 +1,2 @@
+# Synthetic fixture for offline parser tests, NOT a native Ansys LS-DYNA solver output.
+cycle 19

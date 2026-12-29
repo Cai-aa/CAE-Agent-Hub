@@ -16,9 +16,11 @@ The current layout is:
 | `abaqus/reference` | General FEA and FEniCS reference skills that are useful beside Abaqus workflows. |
 | `CST` | CST Studio Suite electromagnetic simulation workflow skills for use with the CST MCP. |
 | `fep-agent-hub` | Evidence-first FreeCAD, Elmer FEM, and ParaView orchestration with six verified CAE profiles. |
+| `ls-dyna` | Evidence-first LS-DYNA workflow skills, starting with read-only job log verification. |
 
 See [abaqus/README.md](abaqus/README.md) for the full skill index, upstream attribution, and client setup examples.
 See [CST/README.md](CST/README.md) for CST workflow skills.
 See [fep-agent-hub/SKILL.md](fep-agent-hub/SKILL.md) for the FEP orchestration workflow and its benchmark references.
+See [ls-dyna/README.md](ls-dyna/README.md) for LS-DYNA workflow skills.
 
 Chinese version: [README.zh-CN.md](README.zh-CN.md).

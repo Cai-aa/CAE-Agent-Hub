@@ -1,0 +1,6 @@
+# Synthetic fixture for offline parser tests, NOT a native Ansys LS-DYNA solver output.
+This is not an error
+Note: "*** Error 40509 (SOL+509)" indicates a fault
+Normal termination expected
+normal termination
+N  o r m a l    t e r m i n a t i o n
