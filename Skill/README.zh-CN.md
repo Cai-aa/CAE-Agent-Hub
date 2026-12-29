@@ -21,6 +21,6 @@
 完整索引、上游来源和客户端使用方法见 [abaqus/README.zh-CN.md](abaqus/README.zh-CN.md)。
 CST workflow skills 见 [CST/README.zh-CN.md](CST/README.zh-CN.md)。
 FEP 三软件协同流程与基准参考见 [fep-agent-hub/SKILL.md](fep-agent-hub/SKILL.md)。
-LS-DYNA 工作流 skills 见 [ls-dyna/README.md](ls-dyna/README.md)。
+LS-DYNA 工作流 skills 见 [ls-dyna/README.zh-CN.md](ls-dyna/README.zh-CN.md)。
 
 English version: [README.md](README.md).

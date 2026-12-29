@@ -1,5 +1,7 @@
 # LS-DYNA Skills
 
+[English](README.md) | [简体中文](README.zh-CN.md)
+
 This directory contains reusable, solver-free, evidence-first skills for LS-DYNA workflows (Python 3.10+ standard library only, zero third-party dependencies).
 
 | Folder | Contents |
