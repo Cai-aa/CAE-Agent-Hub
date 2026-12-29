@@ -12,16 +12,16 @@
       "const": "lsdyna-evidence-check"
     },
     "command": {
-      "enum": ["job", "results"]
+      "enum": ["job", "results", "deck", "run-plan", "sweep-plan"]
     },
     "workflowStage": {
-      "enum": ["job_evidence_check", "results_evidence_check", "cli_argument_validation"]
+      "enum": ["job_evidence_check", "results_evidence_check", "deck_preflight", "run_plan", "sweep_plan", "cli_argument_validation"]
     },
     "overallStatus": {
       "$ref": "#/$defs/status"
     },
     "solverStatus": {
-      "enum": ["NORMAL_TERMINATION", "ERROR_TERMINATION", "INCOMPLETE", "CONFLICTING", "UNKNOWN", "NOT_RUN"]
+      "enum": ["NORMAL_TERMINATION", "ERROR_TERMINATION", "INCOMPLETE", "CONFLICTING", "TIMED_OUT", "UNKNOWN", "NOT_RUN"]
     },
     "physicalValidation": {
       "const": "NOT_RUN"
@@ -208,7 +208,7 @@
           "$ref": "#/$defs/path"
         },
         "role": {
-          "enum": ["log", "expected_output", "glstat", "nodout", "bndout", "reference"]
+          "enum": ["log", "expected_output", "glstat", "nodout", "bndout", "reference", "deck", "include", "sweep_spec"]
         },
         "exists": {
           "anyOf": [

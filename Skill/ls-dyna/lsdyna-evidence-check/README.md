@@ -7,7 +7,17 @@ Read-only, install-free Python CLI (3.10+ standard library only) that inspects L
 ```text
 python -B Skill/ls-dyna/lsdyna-evidence-check/scripts/check.py job --run-dir <path> [options]
 python -B Skill/ls-dyna/lsdyna-evidence-check/scripts/check.py results --run-dir <path> --spec <spec.json> [--export-csv <out.csv>] [options]
+python -B Skill/ls-dyna/lsdyna-evidence-check/scripts/check.py deck --run-dir <path> --input <main.k> [--spec <spec.json>] [--max-include-depth <N>] [options]
+python -B Skill/ls-dyna/lsdyna-evidence-check/scripts/check.py run-plan --run-dir <path> --input <main.k> --solver <solver> --ncpus <N> [--memory <mem>] [options]
+python -B Skill/ls-dyna/lsdyna-evidence-check/scripts/check.py sweep-plan --spec <sweep.json> [--json]
 ```
+
+### M3 subcommands (`deck`, `run-plan`, `sweep-plan`)
+
+- **`deck`**: read-only preflight verifying `*KEYWORD`/`*END`, resolving scoped `*INCLUDE` trees (quoted or unquoted) with cycle/depth checks, recording card and `*MAT_*` inventory verbatim, and reporting unsupported variants (`*INCLUDE_TRANSFORM`, `*INCLUDE_PATH`) as `UNKNOWN` (exit `3`). Optional `--spec` checks `requiredCards`, `expectedMaterials`, and `requiredParameters`.
+- **`run-plan`**: strictly read-only dry-run planner emitting a safe `argv` list (`shell: false`, no command string), expected logs (`d3hsp`, `messag` or `mes0000..mes{N-1}`), and `solverAvailability`. Missing solver reports `NOT_RUN` (exit `0`). Never executes any solver from the CLI.
+- **`sweep-plan`**: deterministic, bounded parameter sweep matrix from an explicit JSON spec (`seed`, `units`, `maxRuns`, bounded `parameters`). Zero solver runs, zero filesystem mutations.
+- **Guarded execution adapter (`scripts/run_plan.py:execute_guarded_run`)**: library-only helper requiring `authorized=True`, input/solver validation, `shell=False`, `timeout`, isolated `output_root`, and mandatory post-run `check_job` verification.
 
 ### `results` spec example
 

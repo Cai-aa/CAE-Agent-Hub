@@ -21,8 +21,16 @@ from evidence import (  # noqa: E402
     make_evidence,
     sanitize_text,
 )
+from deck import DeckSpecValidationError, check_deck, load_deck_spec  # noqa: E402
 from job_log import check_job  # noqa: E402
 from results import SpecValidationError, check_results, load_spec  # noqa: E402
+from run_plan import (  # noqa: E402
+    RunPlanValidationError,
+    SweepSpecValidationError,
+    build_run_plan,
+    build_sweep_plan,
+    load_sweep_spec,
+)
 
 
 def _emit_cli_error(message: str, *, command: str = "job") -> NoReturn:
@@ -155,13 +163,124 @@ def _build_parser() -> _JsonArgumentParser:
         action="store_true",
         help="Emit structured JSON output (default behavior).",
     )
+
+    deck_parser = subparsers.add_parser(
+        "deck",
+        help="Run offline read-only preflight checks on an LS-DYNA keyword deck.",
+    )
+    deck_parser.add_argument(
+        "--run-dir",
+        required=True,
+        help="Path to the LS-DYNA run directory to inspect read-only.",
+    )
+    deck_parser.add_argument(
+        "--input",
+        required=True,
+        help="Relative POSIX path inside run-dir for the root keyword deck.",
+    )
+    deck_parser.add_argument(
+        "--spec",
+        default=None,
+        help="Optional path to JSON deck preflight specification.",
+    )
+    deck_parser.add_argument(
+        "--max-include-depth",
+        type=_positive_int,
+        default=16,
+        help="Maximum nested *INCLUDE depth (default: 16).",
+    )
+    deck_parser.add_argument(
+        "--max-file-bytes",
+        type=_positive_int,
+        default=DEFAULT_MAX_FILE_BYTES,
+        help=f"Per-file read budget in bytes (default: {DEFAULT_MAX_FILE_BYTES}).",
+    )
+    deck_parser.add_argument(
+        "--max-total-bytes",
+        type=_positive_int,
+        default=DEFAULT_MAX_TOTAL_BYTES,
+        help=f"Cumulative read budget in bytes (default: {DEFAULT_MAX_TOTAL_BYTES}).",
+    )
+    deck_parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Emit structured JSON output (default behavior).",
+    )
+
+    run_plan_parser = subparsers.add_parser(
+        "run-plan",
+        help="Emit a strictly read-only dry-run execution plan (never runs a solver).",
+    )
+    run_plan_parser.add_argument(
+        "--run-dir",
+        required=True,
+        help="Path to the LS-DYNA run directory to inspect read-only.",
+    )
+    run_plan_parser.add_argument(
+        "--input",
+        required=True,
+        help="Relative POSIX path inside run-dir for the root keyword deck.",
+    )
+    run_plan_parser.add_argument(
+        "--solver",
+        required=True,
+        help="Solver executable name or path to check for availability without executing.",
+    )
+    run_plan_parser.add_argument(
+        "--ncpus",
+        type=int,
+        required=True,
+        help="Requested CPU count (1..1024).",
+    )
+    run_plan_parser.add_argument(
+        "--memory",
+        default=None,
+        help="Optional solver memory specification (e.g. 200m, 4g).",
+    )
+    run_plan_parser.add_argument(
+        "--timeout-seconds",
+        type=_positive_int,
+        default=3600,
+        help="Planned execution timeout in seconds (default: 3600).",
+    )
+    run_plan_parser.add_argument(
+        "--output-root",
+        default=None,
+        help="Optional isolated output directory label.",
+    )
+    run_plan_parser.add_argument(
+        "--expected-output",
+        action="append",
+        default=[],
+        help="Relative POSIX path for expected output file (repeatable).",
+    )
+    run_plan_parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Emit structured JSON output (default behavior).",
+    )
+
+    sweep_parser = subparsers.add_parser(
+        "sweep-plan",
+        help="Build a deterministic bounded parameter sweep matrix from a JSON spec.",
+    )
+    sweep_parser.add_argument(
+        "--spec",
+        required=True,
+        help="Path to JSON sweep specification.",
+    )
+    sweep_parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Emit structured JSON output (default behavior).",
+    )
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     raw_argv = list(argv) if argv is not None else sys.argv[1:]
     parser = _build_parser()
-    if raw_argv and raw_argv[0] in ("job", "results"):
+    if raw_argv and raw_argv[0] in ("job", "results", "deck", "run-plan", "sweep-plan"):
         _JsonArgumentParser._active_command = raw_argv[0]
     else:
         _JsonArgumentParser._active_command = "job"
@@ -201,6 +320,61 @@ def main(argv: Sequence[str] | None = None) -> int:
             max_file_bytes=args.max_file_bytes,
             max_total_bytes=args.max_total_bytes,
         )
+        sys.stdout.write(dumps_canonical(result))
+        return int(result["exitCode"])
+
+    if args.command == "deck":
+        run_dir = Path(args.run_dir)
+        if not run_dir.exists() or not run_dir.is_dir():
+            _emit_cli_error("Provided --run-dir does not exist or is not a directory.", command="deck")
+
+        deck_spec = None
+        if args.spec:
+            try:
+                deck_spec = load_deck_spec(Path(args.spec))
+            except DeckSpecValidationError as exc:
+                _emit_cli_error(str(exc), command="deck")
+
+        result = check_deck(
+            run_dir,
+            input_file=args.input,
+            spec=deck_spec,
+            max_include_depth=args.max_include_depth,
+            max_file_bytes=args.max_file_bytes,
+            max_total_bytes=args.max_total_bytes,
+        )
+        sys.stdout.write(dumps_canonical(result))
+        return int(result["exitCode"])
+
+    if args.command == "run-plan":
+        run_dir = Path(args.run_dir)
+        if not run_dir.exists() or not run_dir.is_dir():
+            _emit_cli_error("Provided --run-dir does not exist or is not a directory.", command="run-plan")
+
+        try:
+            result = build_run_plan(
+                run_dir,
+                input_file=args.input,
+                solver=args.solver,
+                ncpus=args.ncpus,
+                memory=args.memory,
+                timeout_seconds=args.timeout_seconds,
+                output_root=args.output_root,
+                expected_outputs=args.expected_output,
+            )
+        except RunPlanValidationError as exc:
+            _emit_cli_error(str(exc), command="run-plan")
+
+        sys.stdout.write(dumps_canonical(result))
+        return int(result["exitCode"])
+
+    if args.command == "sweep-plan":
+        try:
+            sweep_spec, spec_hash = load_sweep_spec(Path(args.spec))
+            result = build_sweep_plan(sweep_spec, spec_sha256=spec_hash)
+        except SweepSpecValidationError as exc:
+            _emit_cli_error(str(exc), command="sweep-plan")
+
         sys.stdout.write(dumps_canonical(result))
         return int(result["exitCode"])
 
