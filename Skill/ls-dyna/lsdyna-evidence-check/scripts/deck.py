@@ -382,11 +382,55 @@ def check_deck(
                     material_inventory.append(current_mat_entry)
                 elif keyword == "*INCLUDE":
                     current_mat_entry = None
-                    # Advance to next non-comment, non-blank line for the include target path.
+                    # Standard LS-DYNA *INCLUDE cards may list multiple file paths on
+                    # consecutive non-comment lines until the next '*' keyword.
                     scan = idx + 1
-                    while scan < len(lines) and _is_comment_or_blank(lines[scan]):
+                    found_target = False
+                    while scan < len(lines):
+                        if _is_comment_or_blank(lines[scan]):
+                            scan += 1
+                            continue
+                        if _KEYWORD_RE.match(lines[scan]):
+                            break
+                        found_target = True
+                        inc_line_no = scan + 1
+                        inc_raw_line = lines[scan]
+                        inc_target, inc_err = _parse_include_target(inc_raw_line)
+                        if inc_err is not None or inc_target is None:
+                            checks.append(
+                                make_check(
+                                    f"include_malformed.{_safe_id_suffix(rel_posix)}.L{inc_line_no}",
+                                    Outcome.FAIL.value,
+                                    expected="valid relative include path (optionally quoted)",
+                                    actual="MALFORMED",
+                                    reason=inc_err or "Malformed *INCLUDE directive.",
+                                    evidence=[
+                                        make_evidence(
+                                            "malformed_include",
+                                            relative_path=rel_posix,
+                                            sha256=file_sha,
+                                            line=inc_line_no,
+                                            excerpt=inc_raw_line.strip(),
+                                            actual_value="MALFORMED",
+                                        )
+                                    ],
+                                )
+                            )
+                        else:
+                            child = _visit(
+                                inc_target,
+                                depth=depth + 1,
+                                ancestors=(*ancestors, rel_posix),
+                                role="include",
+                                parent_rel=rel_posix,
+                                parent_line=inc_line_no,
+                                parent_excerpt=inc_raw_line.strip(),
+                            )
+                            if child is not None:
+                                child_nodes.append(child)
                         scan += 1
-                    if scan >= len(lines) or _KEYWORD_RE.match(lines[scan]):
+
+                    if not found_target:
                         checks.append(
                             make_check(
                                 f"include_malformed.{_safe_id_suffix(rel_posix)}.L{line_no}",
@@ -406,47 +450,7 @@ def check_deck(
                                 ],
                             )
                         )
-                        idx += 1
-                        continue
-
-                    inc_line_no = scan + 1
-                    inc_raw_line = lines[scan]
-                    inc_target, inc_err = _parse_include_target(inc_raw_line)
-                    if inc_err is not None or inc_target is None:
-                        checks.append(
-                            make_check(
-                                f"include_malformed.{_safe_id_suffix(rel_posix)}.L{inc_line_no}",
-                                Outcome.FAIL.value,
-                                expected="valid relative include path (optionally quoted)",
-                                actual="MALFORMED",
-                                reason=inc_err or "Malformed *INCLUDE directive.",
-                                evidence=[
-                                    make_evidence(
-                                        "malformed_include",
-                                        relative_path=rel_posix,
-                                        sha256=file_sha,
-                                        line=inc_line_no,
-                                        excerpt=inc_raw_line.strip(),
-                                        actual_value="MALFORMED",
-                                    )
-                                ],
-                            )
-                        )
-                        idx = scan + 1
-                        continue
-
-                    child = _visit(
-                        inc_target,
-                        depth=depth + 1,
-                        ancestors=(*ancestors, rel_posix),
-                        role="include",
-                        parent_rel=rel_posix,
-                        parent_line=inc_line_no,
-                        parent_excerpt=inc_raw_line.strip(),
-                    )
-                    if child is not None:
-                        child_nodes.append(child)
-                    idx = scan + 1
+                    idx = scan
                     continue
                 elif keyword.startswith(_UNSUPPORTED_INCLUDE_PREFIX):
                     current_mat_entry = None

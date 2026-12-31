@@ -411,7 +411,13 @@ def _parse_glstat(
             current = {"time": value}
         else:
             if current is None:
-                current = {}
+                return (
+                    None,
+                    Outcome.FAIL.value,
+                    f"GLSTAT field '{label_norm}' appeared before any 'time' header.",
+                    line_no,
+                    stripped,
+                )
             current[field] = value
 
     if current is not None and "time" in current:

@@ -906,6 +906,23 @@ class ResultsTests(unittest.TestCase):
         self.assertEqual(chk["evidence"][0]["line"], 2)
         self.assertIn("extra_junk", chk["evidence"][0]["excerpt"])
 
+    def test_glstat_energy_before_first_time_fails_closed(self) -> None:
+        (self.run_dir / "glstat_pre_time.txt").write_text(
+            " internal energy................   1.23\n"
+            " time...........................   0.00000E+00\n"
+            " internal energy................   1.23\n"
+            " external work..................   1.23\n"
+            " total energy...................   1.23\n",
+            encoding="utf-8",
+        )
+        spec = {"units": _base_units(), "glstat": {"file": "glstat_pre_time.txt"}}
+        res, payload = self._invoke(spec)
+        self.assertEqual(res.returncode, 1, msg=res.stdout)
+        self.assertEqual(payload["overallStatus"], "FAIL")
+        chk = _find_check(payload, "glstat_parse")
+        self.assertEqual(chk["status"], "FAIL")
+        self.assertEqual(chk["evidence"][0]["line"], 1)
+
     def test_cli_results_invalid_flag_reports_command_results(self) -> None:
         res = _run_cli("results", "--bad-flag")
         self.assertEqual(res.returncode, 2, msg=res.stdout)

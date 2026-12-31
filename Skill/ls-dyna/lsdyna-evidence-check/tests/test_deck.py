@@ -417,6 +417,41 @@ class DeckPreflightTests(unittest.TestCase):
         self.assertEqual(payload["workflowStage"], "cli_argument_validation")
         self.assertEqual(_assert_no_absolute_paths(res_missing.stdout, self.temp_dir), [])
 
+    def test_multiline_include_card_resolves_and_checks_all_entries(self) -> None:
+        run_dir = self.temp_dir / "multiline_inc"
+        run_dir.mkdir()
+        (run_dir / "part_a.k").write_text("*KEYWORD\n*MAT_ELASTIC\n1,7.8e-9,2.1e5,0.3\n*END\n", encoding="utf-8")
+        (run_dir / "part_b.k").write_text("*KEYWORD\n*CONTROL_TERMINATION\n1.0\n*END\n", encoding="utf-8")
+        (run_dir / "main_ok.k").write_text(
+            "*KEYWORD\n"
+            "*INCLUDE\n"
+            "part_a.k\n"
+            "$ comment between include paths\n"
+            "part_b.k\n"
+            "*END\n",
+            encoding="utf-8",
+        )
+        res_ok = _run_cli("deck", "--run-dir", str(run_dir), "--input", "main_ok.k", "--json")
+        self.assertEqual(res_ok.returncode, 0, msg=res_ok.stdout + res_ok.stderr)
+        payload_ok = json.loads(res_ok.stdout)
+        self.assertEqual(payload_ok["overallStatus"], "PASS")
+        self.assertIn("part_a.k", payload_ok["scope"]["checkedFiles"])
+        self.assertIn("part_b.k", payload_ok["scope"]["checkedFiles"])
+
+        # Missing or unsafe 2nd include under the same *INCLUDE card must fail closed.
+        (run_dir / "main_missing_second.k").write_text(
+            "*KEYWORD\n"
+            "*INCLUDE\n"
+            "part_a.k\n"
+            "missing_second.k\n"
+            "*END\n",
+            encoding="utf-8",
+        )
+        res_bad = _run_cli("deck", "--run-dir", str(run_dir), "--input", "main_missing_second.k", "--json")
+        self.assertEqual(res_bad.returncode, 1, msg=res_bad.stdout + res_bad.stderr)
+        payload_bad = json.loads(res_bad.stdout)
+        self.assertEqual(payload_bad["overallStatus"], "FAIL")
+
     def test_load_deck_spec_uses_bounded_read(self) -> None:
         SCRIPTS_DIR = SKILL_ROOT / "scripts"
         if str(SCRIPTS_DIR) not in sys.path:
