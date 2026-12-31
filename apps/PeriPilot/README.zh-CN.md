@@ -44,7 +44,7 @@ apps/PeriPilot/
 - **8 大 Peridigm YAML 功能块自主收敛（`P2-modular`）**：完整覆盖 `Discretization`、`Materials`、`Damage Models`、`Blocks`、`Contact`（`Short Range Force`）、`Boundary Conditions`、`Solver`（`Verlet`）与 `Output`（`Output_1` + `Output_2`），支持单/双材料应力波杆、3D 预裂纹板、3D 球撞圆盘及官方 Exodus `.g` 网格。
 - **建模期 3D 几何预览 + ParaView 级 3D 实体云图**：确认参数前即可旋转预览多块几何与边界；求解后原地切换为 GPU `InstancedMesh` 实体单元/球体云图，内置精准 sRGB 校正的 ParaView `Cool to Warm`、`Rainbow` 与 `Viridis` 配色表。
 - **三种输入，同一条后半程**：一句话（`peri card new`，断裂、球撞板、跌落）、详细描述（`peri scene new`，方块/圆柱/球的组合）或现成的 YAML（`peri deck audit / repair / run`）。用户没说的内容会单独列出并等待确认；物理修改必须经用户同意。
-- **一条命令走完**：`peri ask new → confirm → run → result`。三种输入用同样的命令，最后得到一个 `result.json`：答案、`accepted / rejected / unresolved`、原因、每项检查、用时和文件指纹。中断后再运行会接着算。大模型默认只看到 9 个工具；旧的逐步工具保留，设 `PERI_TOOLS=all` 可以打开。
+- **一条命令走完**：`peri ask new → confirm → run → result`。三种输入用同样的命令，最后得到一个 `result.json`：答案、`accepted / rejected / unresolved`、原因、每项检查、用时和文件指纹。中断后再运行会接着算。大模型默认只看到 10 个工具；旧的逐步工具保留，设 `PERI_TOOLS=all` 可以打开。
 - **大变形**：软材料和延性金属自动改用 Correspondence 类模型。软材料和延性金属目前还不能断裂。
 - **结果可信度（实验性）**：`peri card trust` 每次只改一项（时间步、点距、时长、标定、微小移动）再算，给出 `accepted / rejected / unresolved`。同一次计算里的结论和数值分开判断；算得不够久、时间步太粗或网格太粗时，自动换成更好的计算再查，每种最多两轮；仍有没查的项目，会写明大约要多久。答案是一个数时，要算三种网格，把它们当成一个序列来看：变化要越来越小，剩下的变化也要在 10% 以内，最后报最细网格的数。只发生弹性变形的物体，力会先扣除点阵刚度随网格的已知跳动，再用一个独立的静力有限元核对；两者相差超过 15% 就不接受。检查时如果计算发散，会把时间步减半重算，最多两次。为了凑成整数排的点，受冲击物体的长和宽最多改动 1%。描述和 YAML 用 `peri deck trust`，做法相同。预计超过 `--max-minutes` 的检查不会启动，会列出来。只在少数真实算例上试过，还没有系统验证。
 - **三个入口共用一份任务合同**：物体、质量、材料、裂纹、载荷和接触都从最终的输入文件读回，连同要回答的问题（会不会裂、会不会断、最大的力、何时损伤、有没有打穿、变形后多大）一起给用户确认，然后冻结。之后文件有改动就不能运行。每次运行单独保存。

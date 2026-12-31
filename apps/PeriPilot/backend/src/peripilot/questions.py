@@ -113,7 +113,7 @@ def answer(run: str | Path, c: dict) -> dict:
     from .exodus import coords, element_by_point, nodal_vector_all, _names
     run, q, r = Path(run), c["question"], c["physics"]
     i, k, h = q["body"], q["id"], c["numerics"]["h"]
-    blk = np.loadtxt(run / dk.load(run / "input.yaml")["Discretization"]["Input Mesh File"], ndmin=2)
+    blk = np.loadtxt(dk.beside(run, dk.load(run / "input.yaml")["Discretization"]["Input Mesh File"]), ndmin=2)
     with Dataset(str(run / "out.e")) as ds:
         X, t = coords(ds), np.asarray(ds.variables["time_whole"][:])
         nv = _names(ds, "name_nod_var")

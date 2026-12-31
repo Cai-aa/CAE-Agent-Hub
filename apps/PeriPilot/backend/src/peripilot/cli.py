@@ -273,9 +273,8 @@ def _deck(name: str) -> Path:
 def cmd_deck_audit(a):
     """Read a complete Peridigm input someone else wrote and say what is wrong with it. The file is not changed."""
     from . import intake
-    p = Path(a.path).expanduser()
-    if not p.is_file():
-        p = _deck(a.path) / "input.yaml"
+    named = _deck(a.path) / "input.yaml" if re.fullmatch(r"[A-Za-z0-9_-]+", a.path) else None
+    p = named if named and named.is_file() else WS.file(a.path)
     if not p.is_file():
         raise PeriError("USAGE", f"no input file {a.path!r}")
     rep = intake.audit(p)
@@ -284,7 +283,7 @@ def cmd_deck_audit(a):
 
 def cmd_deck_repair(a):
     from . import intake
-    p, out = Path(a.path).expanduser(), _deck(a.name)
+    p, out = WS.file(a.path), _deck(a.name)
     if not p.is_file():
         raise PeriError("USAGE", f"no input file {a.path!r}")
     if out.exists():
@@ -293,21 +292,30 @@ def cmd_deck_repair(a):
     return {"deck": a.name, "applied": r["applied"], "ok": r["audit"]["ok"], "text": intake.text(r["audit"]), "findings": r["audit"]["findings"]}
 
 
+def _scene(arg: str) -> dict:
+    """A scene as JSON text or as the path of a JSON file."""
+    if arg.lstrip().startswith("{"):
+        return json.loads(arg)
+    p = WS.file(arg)
+    if not p.is_file():
+        raise PeriError("USAGE", f"no scene file {arg!r}")
+    return json.loads(p.read_text())
+
+
 def cmd_ask_new(a):
     """The one way in: a sentence, a scene written from a description, or a user's own input file."""
     from . import ask, scene
     root = _deck(a.name).parent
     root.mkdir(parents=True, exist_ok=True)
     if a.deck:
-        p = Path(a.deck).expanduser()
+        p = WS.file(a.deck)
         if not p.is_file():
             raise PeriError("USAGE", f"no input file {a.deck!r}")
         return ask.own_file(root, a.name, p, tuple(a.accept or ()), a.text or "", a.question, a.body, a.quote or "")
     if not a.text:
         raise PeriError("USAGE", "--text must carry the user's own words")
     if a.scene:
-        p = Path(a.scene).expanduser()
-        s = json.loads(p.read_text() if not a.scene.lstrip().startswith("{") and p.is_file() else a.scene)
+        s = _scene(a.scene)
         return scene.new(root, a.name, a.text, s) | {"deck": a.name}
     return ask.sentence(root, _card_dir(), a.name, a.text, _said(a), a.family)
 
@@ -341,8 +349,7 @@ def cmd_ask_result(a):
 def cmd_scene_new(a):
     """A paragraph, read by the agent into a scene, becomes a deck and a card for the user."""
     from . import scene
-    p = Path(a.scene).expanduser()
-    s = json.loads(p.read_text() if not a.scene.lstrip().startswith("{") and p.is_file() else a.scene)
+    s = _scene(a.scene)
     _deck(a.name).parent.mkdir(parents=True, exist_ok=True)
     return scene.new(_deck(a.name).parent, a.name, a.text, s)
 

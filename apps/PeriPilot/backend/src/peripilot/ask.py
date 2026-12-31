@@ -101,6 +101,8 @@ def own_file(folder: Path, name: str, path: Path, accept: tuple = (), text: str 
     d = folder / name
     if (d / contract.FILE).is_file() and contract.load(d)["status"] == "frozen":
         raise PeriError("USAGE", f"{name} is already confirmed; use another name")
+    if Path(path).resolve().is_relative_to(d.resolve()):
+        raise PeriError("USAGE", f"{path} is the working copy of {name} itself; use another name")
     shutil.rmtree(d, ignore_errors=True)
     r = intake.repair(path, d, accept)
     a = r["audit"]

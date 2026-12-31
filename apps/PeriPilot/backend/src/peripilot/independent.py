@@ -77,7 +77,7 @@ def _force(folder: Path, c: dict) -> float | None:
     if len(p["bodies"]) != 1 or p["cracks"] or not lattice.applies(b) or n["points"] > MAX_CELLS or any(l["kind"] != "Prescribed Displacement" for l in p["loads"]):
         return None
     d = dk.load(folder / "input.yaml")
-    raw = np.loadtxt(folder / d["Discretization"]["Input Mesh File"], ndmin=2)
+    raw = np.loadtxt(dk.beside(folder, d["Discretization"]["Input Mesh File"]), ndmin=2)
     X, h, T = raw[:, :3], n["h"], float(d["Solver"]["Final Time"])
     g = (X - X.min(0)) / h
     if np.abs(g - np.round(g)).max() > .02:
@@ -85,7 +85,7 @@ def _force(folder: Path, c: dict) -> float | None:
     bc, fixed, driven = d["Boundary Conditions"], [], None
     for x in bc.values():
         if isinstance(x, dict):
-            ids = np.loadtxt(folder / str(bc[x["Node Set"]]), dtype=int, ndmin=1) - 1
+            ids = np.loadtxt(dk.beside(folder, bc[x["Node Set"]]), dtype=int, ndmin=1) - 1
             v, k = intake.at_time(x.get("Value"), T), "xyz".index(x["Coordinate"])
             if v is None:
                 return None
@@ -109,11 +109,13 @@ def opinion(folder: Path, c: dict, value: dict) -> dict | None:
             f = _force(Path(folder), c)
         except (ValueError, KeyError, np.linalg.LinAlgError):
             f = None
-        out = f and {"what": "静力有限元", "value": f, "off": abs(v - f) / abs(f), "limit": EXACT}
+        if f:
+            out = {"what": "静力有限元", "value": f, "off": abs(v - f) / abs(f), "limit": EXACT}
     elif q["id"] == "final_size" and main == "length" and b["material"].get("yield") and questions.moving(c) == i:
         s = next(l["value"][0] for l in p["loads"] if l["body"] == i and l["kind"] == "Initial Velocity")
         f = math.exp(-b["mass"] / b["volume"] * s ** 2 / (2 * b["material"]["yield"]))
-        out = {"what": "刚塑性估算（只看量级）", "value": f, "off": abs(v - f) / (1 - f), "limit": ROUGH}
+        if f != 1:                                                  # a body at rest: nothing to compare with
+            out = {"what": "刚塑性估算（只看量级）", "value": f, "off": abs(v - f) / (1 - f), "limit": ROUGH}
     elif q["id"] == "final_size" and main == "middle_width" and not b["material"].get("yield"):
         L = questions._driven(c, i)
         a = int(np.argmax(b["size"]))

@@ -74,7 +74,7 @@ def available(folder: Path, c: dict) -> dict[str, str | None]:
 
 def _lattices(folder: Path, d: dict) -> list[dict]:
     """Each block as cells of one cubic lattice along the axes."""
-    raw = np.loadtxt(folder / d["Discretization"]["Input Mesh File"], ndmin=2)
+    raw = np.loadtxt(dk.beside(folder, d["Discretization"]["Input Mesh File"]), ndmin=2)
     out = []
     for b in sorted(set(raw[:, 3].astype(int).tolist())):
         ix = np.nonzero(raw[:, 3].astype(int) == b)[0]
@@ -121,8 +121,8 @@ def _refine_points(folder: Path, out: Path, d: dict, horizon: float, k_th: int =
     h = float(np.median([x["h"] for x in L]))
     if max(abs(x["h"] - h) for x in L) > .01 * h:
         raise PeriError("USAGE", "各物体的点距不同，还不能自动加密")
-    sets = {k: np.atleast_1d(np.loadtxt(folder / str(v), dtype=int)) - 1 for k, v in d["Boundary Conditions"].items()
-            if not isinstance(v, dict) and (folder / str(v)).is_file()}
+    sets = {k: np.atleast_1d(np.loadtxt(dk.beside(folder, v), dtype=int)) - 1 for k, v in d["Boundary Conditions"].items()
+            if not isinstance(v, dict) and dk.beside(folder, v).is_file()}
     if any(not isinstance(v, dict) and k not in sets for k, v in d["Boundary Conditions"].items() if "node set" in k.lower().replace("_", " ")):
         raise PeriError("USAGE", "点集直接写在 YAML 里，还不能自动加密")
     new_h = finer_spacings(np.concatenate([(x["cell"].max(0) + 1) * h for x in L]), h, horizon, most)[k_th]
@@ -148,9 +148,9 @@ def _refine_points(folder: Path, out: Path, d: dict, horizon: float, k_th: int =
             member[k].append(np.nonzero(flag[old])[0] + start)
         start += len(P)
     raw = np.vstack(rows)
-    np.savetxt(out / d["Discretization"]["Input Mesh File"], raw, fmt=["%.17g"] * 3 + ["%d", "%.17g"])
+    np.savetxt(dk.beside(out, d["Discretization"]["Input Mesh File"]), raw, fmt=["%.17g"] * 3 + ["%d", "%.17g"])
     for k, parts in member.items():
-        np.savetxt(out / str(d["Boundary Conditions"][k]), np.concatenate(parts) + 1, fmt="%d")
+        np.savetxt(dk.beside(out, d["Boundary Conditions"][k]), np.concatenate(parts) + 1, fmt="%d")
     return d, h, new_h
 
 
@@ -219,7 +219,7 @@ def derive(folder: str | Path, out: str | Path, action: str, rebuild=None, most:
     elif kind == "nudge":
         m = questions.moving(c)
         ax = "xyz".index(next(l["dir"] for l in c["physics"]["loads"] if l["body"] == m and l["kind"] == "Initial Velocity"))
-        f = out / d["Discretization"]["Input Mesh File"]
+        f = dk.beside(out, d["Discretization"]["Input Mesh File"])
         raw = np.loadtxt(f, ndmin=2)
         q = raw[:, 3].astype(int) == c["blocks"][m]
         for k, s in zip([k for k in range(3) if k != ax], trust.shift(action)):

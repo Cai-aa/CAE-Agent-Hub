@@ -16,7 +16,7 @@ the user's language.
    | --- | --- |
    | one everyday sentence: a cracked plate pulled apart, a ball hitting a plate, a body dropped on the ground | `family` and `said` (values with the user's words) |
    | any other description | `scene`, written by you: `peri_skill_show("peridigm-fracture", "scene.md")` |
-   | a complete Peridigm input file | `deck`, its path |
+   | a complete Peridigm input file | `deck`, its path; the file and those it names must lie in the workspace |
 
    A sentence that is refused as outside the three families may still work as a scene.
 2. Show the returned `text` as it is, and wait. It lists what the user said, what was chosen for them and the question that

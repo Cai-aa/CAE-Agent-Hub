@@ -11,9 +11,11 @@ It is `physics` otherwise: it is only proposed, and `repair` applies it when the
 """
 from __future__ import annotations
 
+import ast
 import copy
 import json
 import math
+import operator
 import os
 import re
 import shutil
@@ -146,7 +148,11 @@ class Audit:
 
     def points(self) -> None:
         ds = self.sec("Discretization")
-        f = self.dir / str(ds.get("Input Mesh File", ""))
+        try:
+            f = dk.beside(self.dir, ds.get("Input Mesh File", ""))
+        except PeriError as e:
+            self.add("error", "file", f"点云或网格文件 {ds.get('Input Mesh File')!r} 不在输入文件所在的文件夹里：{e.message}")
+            return
         if not f.is_file():
             self.add("error", "file", f"找不到点云或网格文件 {ds.get('Input Mesh File')!r}")
             return
@@ -244,9 +250,9 @@ class Audit:
                 if re.fullmatch(r"[\d\s,]+", t):
                     out[k] = np.array(re.split(r"[\s,]+", t.strip()), int)
                 else:
-                    f = self.dir / t
+                    f = dk.beside(self.dir, t)
                     out[k] = np.loadtxt(f, dtype=int, ndmin=1) if f.is_file() and f.stat().st_size else np.array([], int) if f.is_file() else None
-            except ValueError:
+            except (ValueError, PeriError):
                 out[k] = None
         return out
 
@@ -264,7 +270,7 @@ class Audit:
         text = self.sec("Discretization").get("Type") == "Text File"
         for k, ids in sets.items():
             if ids is None:
-                self.add("error", "file", f"点集 {k} 的文件找不到或读不了")
+                self.add("error", "file", f"点集 {k} 的文件找不到、读不了，或不在输入文件所在的文件夹里")
             elif not len(ids):
                 self.add("error", "nodeset", f"点集 {k} 是空的：这个条件不会起作用")
             elif self.X is not None and (ids.min() < 1 or ids.max() > len(self.X)):
@@ -513,15 +519,33 @@ class Audit:
         return {"file": str(self.path), "ok": c["error"] == 0, "counts": c, "findings": self.findings, "info": self.info}
 
 
+_SIGN = {ast.USub: operator.neg, ast.UAdd: operator.pos}
+_OPS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, ast.Div: operator.truediv, ast.Pow: operator.pow,
+        ast.Lt: operator.lt, ast.Gt: operator.gt, ast.LtE: operator.le, ast.GtE: operator.ge}
+
+
 def at_time(value, t: float) -> float | None:
     """A boundary value at time t if it depends on t alone, else None."""
     e = str(value).strip().rstrip(";")
-    e = re.sub(r"^value\s*=", "", e).replace("^", "**")
-    if not re.fullmatch(r"(?:\d+\.?\d*(?:[eE][+-]?\d+)?|\.\d+|t|[-+*/()<>\s])+", e) or len(e) > 300 or re.search(r"\*\*\s*[\d(]*\d{3}", e):
+    e = re.sub(r"^value\s*=", "", e).replace("^", "**").strip()
+    if len(e) > 300:
         return None
+
+    def ev(n) -> float:                                             # floats only: a huge power overflows at once
+        if isinstance(n, ast.Constant) and type(n.value) in (int, float):
+            return float(n.value)
+        if isinstance(n, ast.Name) and n.id == "t":
+            return float(t)
+        if isinstance(n, ast.UnaryOp) and type(n.op) in _SIGN:
+            return _SIGN[type(n.op)](ev(n.operand))
+        if isinstance(n, ast.BinOp) and type(n.op) in _OPS:
+            return _OPS[type(n.op)](ev(n.left), ev(n.right))
+        if isinstance(n, ast.Compare) and len(n.ops) == 1 and type(n.ops[0]) in _OPS:
+            return float(_OPS[type(n.ops[0])](ev(n.left), ev(n.comparators[0])))
+        raise ValueError(e)
     try:
-        x = float(eval(e, {"__builtins__": {}}, {"t": t}))
-    except Exception:
+        x = float(ev(ast.parse(e, mode="eval").body))
+    except (SyntaxError, ValueError, TypeError, ArithmeticError, RecursionError, MemoryError):
         return None
     return x if math.isfinite(x) else None
 
@@ -544,17 +568,18 @@ def _put(d: dict, path: list, value) -> None:
 def _files(path: Path, d: dict) -> list[str]:
     names = [str(d.get("Discretization", {}).get("Input Mesh File", ""))]
     names += [str(v) for v in d.get("Boundary Conditions", {}).values() if not isinstance(v, dict) and not re.fullmatch(r"[\d\s,]+", str(v))]
-    return [n for n in dict.fromkeys(names) if n and (path.parent / n).is_file()]
+    return [n for n in dict.fromkeys(names) if n and dk.beside(path.parent, n).is_file()]
 
 
 def repair(path: str | Path, out: str | Path, accept: tuple = ()) -> dict:
     """Copy the deck and its files to `out`, apply every `form` fix and the `physics` fixes named in `accept`, audit
     again (a fix can reveal the next problem). The original is never changed."""
     path, out = Path(path), Path(out)
+    d = dk.load(path)
+    files = _files(path, d)                                         # refuses names outside the folder before anything is written
     out.mkdir(parents=True, exist_ok=True)
     new, applied = out / "input.yaml", []
-    d = dk.load(path)
-    for n in _files(path, d):
+    for n in files:
         (out / n).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(path.parent / n, out / n)
     dk.save(d, new)
@@ -569,9 +594,9 @@ def repair(path: str | Path, out: str | Path, accept: tuple = ()) -> dict:
             x = f["fix"]
             if x.get("id") == "volume":
                 a = Audit(new).run()
-                raw = np.loadtxt(out / d["Discretization"]["Input Mesh File"], ndmin=2)
+                raw = np.loadtxt(dk.beside(out, d["Discretization"]["Input Mesh File"]), ndmin=2)
                 raw[:, 4] = a.h ** 3
-                np.savetxt(out / d["Discretization"]["Input Mesh File"], raw, fmt=["%.17g"] * 3 + ["%d", "%.17g"])
+                np.savetxt(dk.beside(out, d["Discretization"]["Input Mesh File"]), raw, fmt=["%.17g"] * 3 + ["%d", "%.17g"])
             elif "rename" in x:
                 bcs = d["Boundary Conditions"]
                 d["Boundary Conditions"] = {x["to"] if k == x["rename"] else k: v for k, v in bcs.items()}
@@ -606,8 +631,9 @@ def solve(deck: str | Path, run_dir: str | Path, np_ranks: int = 1, timeout_s: f
     if not rep["ok"]:
         raise PeriError("CHECK_FAILED:deck", "the deck still has errors", findings=[f for f in rep["findings"] if f["level"] == "error"])
     d = dk.load(deck)
+    files = _files(deck, d)
     run_dir.mkdir(parents=True, exist_ok=False)
-    for n in _files(deck, d):
+    for n in files:
         (run_dir / n).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(deck.parent / n, run_dir / n)
     key = next(k for k in d if k.startswith("Output"))
@@ -617,7 +643,7 @@ def solve(deck: str | Path, run_dir: str | Path, np_ranks: int = 1, timeout_s: f
     cmd = [*(["mpirun", "-np", str(n), "--oversubscribe", "-x", "OPENBLAS_NUM_THREADS"] if n > 1 else []), str(config.PERIDIGM_BIN), "input.yaml"]
     t0 = time.monotonic()
     with open(run_dir / "run.log", "w") as log:
-        rc = executor._tool(cmd, run_dir, log, timeout_s)
+        rc, execution_input = executor.solve_tool(cmd, run_dir, log, timeout_s)
     text = (run_dir / "run.log").read_text(errors="replace")
     err = executor.classify(text, rc, timed_out=rc is None)
     if err is None and n > 1:
@@ -627,7 +653,7 @@ def solve(deck: str | Path, run_dir: str | Path, np_ranks: int = 1, timeout_s: f
         for p in parts:
             p.unlink()
     rec = {"state": "failed" if err or not (run_dir / "out.e").exists() else "solver_completed", "error": err, "np": n, "returncode": rc,
-           "wall_s": round(time.monotonic() - t0, 1), "solver": executor.parse_log(text), "audit": rep}
+           "wall_s": round(time.monotonic() - t0, 1), "solver": executor.parse_log(text), "execution_input": execution_input, "audit": rep}
     (run_dir / "run.json").write_text(json.dumps(rec, indent=1, ensure_ascii=False) + "\n")
     return rec
 

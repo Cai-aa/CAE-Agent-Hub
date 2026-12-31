@@ -221,7 +221,7 @@ def files_hash(deck: Path) -> str:
     deck = Path(deck)
     s = hashlib.sha256(deck.read_bytes())
     for n in sorted(intake._files(deck, dk.load(deck))):
-        s.update(n.encode() + (deck.parent / n).read_bytes())
+        s.update(n.encode() + dk.beside(deck.parent, n).read_bytes())
     return s.hexdigest()
 
 

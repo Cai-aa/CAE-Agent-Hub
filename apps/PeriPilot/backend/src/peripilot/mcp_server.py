@@ -59,7 +59,7 @@ def peri_ask_new(name: str, text: str, said: dict[str, Any] | None = None, famil
     Values are in metres and metres per second (4 cm is 0.04), materials by the names listed here ("glass" in the user's words is
     soda_lime_glass); pull_speed is the speed at which the two ends part, both sides together. Leave out what the user did not say.
     Anything else that can be described: give `scene`, written by you, format in peri_skill_show("peridigm-fracture", "scene.md").
-    A complete Peridigm input file of the user: give `deck`, its path. If the answer is status=needs_decision, each offer
+    A complete Peridigm input file of the user: give `deck`, its path inside the workspace. If the answer is status=needs_decision, each offer
     changes the physics: ask the user and call again with accept=[id].
     `question` (cracks, breaks, peak_force, first_damage, perforates, final_size) with `quote` only for a user's own file.
     Show the returned `text` as it is and wait for the user."""
@@ -199,13 +199,13 @@ def peri_scene_confirm(name: str, token: str, quote: str) -> dict:
 def peri_deck_audit(path: str) -> dict:
     """Read a complete Peridigm input (YAML with its point and node-set files) written by the user or by you, and list
     what is wrong: form errors, bodies glued together, missing contact, unstable time step, horizon, damage constants.
-    Nothing is changed. Show `text`."""
+    Nothing is changed. The files must lie in the workspace. Show `text`."""
     return _peri("deck", "audit", path)
 
 
 @app.tool()
 def peri_deck_repair(path: str, name: str, accept: list[str] | None = None) -> dict:
-    """Copy an input into the workspace as `name` with every form fix applied. Fixes marked `physics` are applied only if
+    """Copy an input that lies in the workspace to a deck called `name` with every form fix applied. Fixes marked `physics` are applied only if
     their id is in `accept`; put an id there only after the user agreed to that change."""
     return _peri("deck", "repair", path, name, *[x for i in accept or [] for x in ("--accept", i)])
 
