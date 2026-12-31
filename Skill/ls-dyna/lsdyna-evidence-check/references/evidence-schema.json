@@ -1,0 +1,260 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "LS-DYNA job evidence",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "tool", "command", "workflowStage", "overallStatus", "solverStatus", "physicalValidation", "exitCode", "scope", "checks", "warnings", "resultInventory"],
+  "properties": {
+    "schemaVersion": {
+      "const": "1.0.0"
+    },
+    "tool": {
+      "const": "lsdyna-evidence-check"
+    },
+    "command": {
+      "enum": ["job", "results", "deck", "run-plan", "sweep-plan"]
+    },
+    "workflowStage": {
+      "enum": ["job_evidence_check", "results_evidence_check", "deck_preflight", "run_plan", "sweep_plan", "cli_argument_validation"]
+    },
+    "overallStatus": {
+      "$ref": "#/$defs/status"
+    },
+    "solverStatus": {
+      "enum": ["NORMAL_TERMINATION", "ERROR_TERMINATION", "INCOMPLETE", "CONFLICTING", "TIMED_OUT", "UNKNOWN", "NOT_RUN"]
+    },
+    "physicalValidation": {
+      "const": "NOT_RUN"
+    },
+    "exitCode": {
+      "enum": [
+        0,
+        1,
+        2,
+        3
+      ]
+    },
+    "scope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["grammarVersion", "checkedFiles", "notVerified"],
+      "properties": {
+        "grammarVersion": {
+          "const": "lsdyna-ascii-restricted-v1"
+        },
+        "checkedFiles": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/path"
+          },
+          "uniqueItems": true
+        },
+        "notVerified": {
+          "const": ["physical_accuracy", "mesh_convergence", "material_calibration", "live_solver_execution", "native_release_parity"]
+        }
+      }
+    },
+    "checks": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/check"
+      }
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/warning"
+      }
+    },
+    "resultInventory": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/entry"
+      }
+    },
+    "metrics": {
+      "type": "object"
+    }
+  },
+  "$defs": {
+    "status": {
+      "enum": ["PASS", "FAIL", "UNKNOWN", "NOT_RUN"]
+    },
+    "path": {
+      "type": "string",
+      "pattern": "^(?!/)(?!.*(?:^|/)\\.{1,2}(?:/|$))[^/\\\\:]+(?:/[^/\\\\:]+)*$"
+    },
+    "hash": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "check": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "status", "expected", "actual", "reason", "evidence"],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/status"
+        },
+        "expected": {
+          "$ref": "#/$defs/scalar"
+        },
+        "actual": {
+          "$ref": "#/$defs/scalar"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/evidence"
+          }
+        }
+      }
+    },
+    "scalar": {
+      "type": ["string", "integer", "number", "boolean", "null"]
+    },
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["evidenceType", "relativePath", "sha256", "line", "excerpt", "actualValue"],
+      "properties": {
+        "evidenceType": {
+          "type": "string"
+        },
+        "relativePath": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/path"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sha256": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/hash"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "line": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "excerpt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "actualValue": {
+          "$ref": "#/$defs/scalar"
+        }
+      }
+    },
+    "warning": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["relativePath", "sha256", "line", "excerpt", "code", "message"],
+      "properties": {
+        "relativePath": {
+          "$ref": "#/$defs/path"
+        },
+        "sha256": {
+          "$ref": "#/$defs/hash"
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "excerpt": {
+          "type": "string"
+        },
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      }
+    },
+    "entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["relativePath", "role", "exists", "nonEmpty", "sizeBytes", "sha256", "note"],
+      "properties": {
+        "relativePath": {
+          "$ref": "#/$defs/path"
+        },
+        "role": {
+          "enum": ["log", "expected_output", "glstat", "nodout", "bndout", "reference", "deck", "include", "sweep_spec"]
+        },
+        "exists": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "nonEmpty": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sizeBytes": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sha256": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/hash"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "note": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

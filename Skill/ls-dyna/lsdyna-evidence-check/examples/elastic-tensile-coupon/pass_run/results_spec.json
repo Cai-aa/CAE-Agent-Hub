@@ -1,0 +1,33 @@
+{
+  "units": {
+    "time": "ms",
+    "energy": "N*mm",
+    "displacement": "mm",
+    "force": "N"
+  },
+  "glstat": {
+    "file": "glstat",
+    "energyRatioMin": 0.99,
+    "energyRatioMax": 1.01,
+    "maxHourglassToInternalRatio": 0.02
+  },
+  "nodout": {
+    "file": "nodout",
+    "nodeId": 101,
+    "channel": "x_disp"
+  },
+  "bndout": {
+    "file": "bndout",
+    "boundaryId": 1,
+    "channel": "x_force"
+  },
+  "pairing": {
+    "alignmentMethod": "exact"
+  },
+  "reference": {
+    "file": "reference_force_disp.csv",
+    "maxRmse": 1.0,
+    "maxMae": 1.0,
+    "maxAbsError": 2.0
+  }
+}

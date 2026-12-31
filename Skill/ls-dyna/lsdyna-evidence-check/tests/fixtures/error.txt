@@ -1,0 +1,3 @@
+# Synthetic fixture for offline parser tests, NOT a native Ansys LS-DYNA solver output.
+*** Error 40509 (SOL+509) synthetic failure
+ E r r o r    t e r m i n a t i o n

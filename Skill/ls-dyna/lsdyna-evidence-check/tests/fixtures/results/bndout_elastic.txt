@@ -1,0 +1,28 @@
+# SYNTHETIC OFFLINE FIXTURE - NOT NATIVE LS-DYNA OUTPUT
+# Boundary ID 1 is tracked; Boundary ID 11 is unrelated (proves exact ID matching, no substring match)
+# Units: time=ms, force=N
+
+ boundary condition forces at time =  0.00000E+00
+  bc id         x-force      y-force      z-force
+            1   0.00000E+00  0.00000E+00  0.00000E+00
+           11   0.00000E+00  0.00000E+00  0.00000E+00
+
+ boundary condition forces at time =  2.50000E-01
+  bc id         x-force      y-force      z-force
+            1   5.00000E+02  0.00000E+00  0.00000E+00
+           11   9.99900E+03  0.00000E+00  0.00000E+00
+
+ boundary condition forces at time =  5.00000E-01
+  bc id         x-force      y-force      z-force
+            1   1.00000E+03  0.00000E+00  0.00000E+00
+           11   9.99900E+03  0.00000E+00  0.00000E+00
+
+ boundary condition forces at time =  7.50000E-01
+  bc id         x-force      y-force      z-force
+            1   1.50000E+03  0.00000E+00  0.00000E+00
+           11   9.99900E+03  0.00000E+00  0.00000E+00
+
+ boundary condition forces at time =  1.00000E+00
+  bc id         x-force      y-force      z-force
+            1   2.00000E+03  0.00000E+00  0.00000E+00
+           11   9.99900E+03  0.00000E+00  0.00000E+00

@@ -1,0 +1,2 @@
+# Synthetic fixture for offline parser tests, NOT a native Ansys LS-DYNA solver output.
+  N o r m a l    t e r m i n a t i o n

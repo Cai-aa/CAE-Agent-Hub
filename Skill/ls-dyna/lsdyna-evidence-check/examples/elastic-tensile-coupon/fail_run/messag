@@ -1,0 +1,7 @@
+# SYNTHETIC OFFLINE DEMO LOG (messag) - NOT NATIVE LS-DYNA OUTPUT
+# Elastic tensile coupon fail_run example (error termination)
+
+ *** Error 40001 (SOL+1)
+     synthetic negative volume element detected
+
+ E r r o r   t e r m i n a t i o n

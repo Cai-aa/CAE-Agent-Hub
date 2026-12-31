@@ -1,0 +1,62 @@
+# SYNTHETIC OFFLINE FIXTURE - NOT NATIVE LS-DYNA OUTPUT
+# Hand-calculable linear elastic coupon: k=1000 N/mm, u=[0,0.5,1.0,1.5,2.0] mm, t=[0,0.25,0.5,0.75,1.0] ms
+# Units: time=ms, energy=N*mm, force=N, length=mm
+
+ dt of cycle      1 is controlled by time step size
+ time...........................   0.00000E+00
+ kinetic energy.................   0.00000E+00
+ internal energy................   0.00000E+00
+ spring and damper energy.......   0.00000E+00
+ hourglass energy...............   0.00000E+00
+ system damping energy..........   0.00000E+00
+ sliding interface energy.......   0.00000E+00
+ external work..................   0.00000E+00
+ total energy...................   0.00000E+00
+
+ dt of cycle     25 is controlled by time step size
+ time...........................   2.50000E-01
+ kinetic energy.................   0.00000E+00
+ internal energy................   1.25000E+02
+ spring and damper energy.......   0.00000E+00
+ hourglass energy...............   1.25000E+00
+ system damping energy..........   0.00000E+00
+ sliding interface energy.......   0.00000E+00
+ external work..................   1.25000E+02
+ total energy...................   1.25000E+02
+ energy ratio...................   1.00000E+00
+
+ dt of cycle     50 is controlled by time step size
+ time...........................   5.00000E-01
+ kinetic energy.................   0.00000E+00
+ internal energy................   5.00000E+02
+ spring and damper energy.......   0.00000E+00
+ hourglass energy...............   5.00000E+00
+ system damping energy..........   0.00000E+00
+ sliding interface energy.......   0.00000E+00
+ external work..................   5.00000E+02
+ total energy...................   5.00000E+02
+ energy ratio...................   1.00000E+00
+
+ dt of cycle     75 is controlled by time step size
+ time...........................   7.50000E-01
+ kinetic energy.................   0.00000E+00
+ internal energy................   1.12500E+03
+ spring and damper energy.......   0.00000E+00
+ hourglass energy...............   1.12500E+01
+ system damping energy..........   0.00000E+00
+ sliding interface energy.......   0.00000E+00
+ external work..................   1.12500E+03
+ total energy...................   1.12500E+03
+ energy ratio...................   1.00000E+00
+
+ dt of cycle    100 is controlled by time step size
+ time...........................   1.00000E+00
+ kinetic energy.................   0.00000E+00
+ internal energy................   2.00000E+03
+ spring and damper energy.......   0.00000E+00
+ hourglass energy...............   2.00000E+01
+ system damping energy..........   0.00000E+00
+ sliding interface energy.......   0.00000E+00
+ external work..................   2.00000E+03
+ total energy...................   2.00000E+03
+ energy ratio...................   1.00000E+00
