@@ -16,6 +16,7 @@ The current layout is:
 | `abaqus/reference` | General FEA and FEniCS reference skills that are useful beside Abaqus workflows. |
 | `CST` | CST Studio Suite electromagnetic simulation workflow skills for use with the CST MCP. |
 | `fep-agent-hub` | Evidence-first FreeCAD, Elmer FEM, and ParaView orchestration with six verified CAE profiles. |
+| [nastran-f06-check](nastran/nastran-f06-check/SKILL.md) | Read-only MSC Nastran F06 log check with fatal-message precedence and solver-free tests. |
 
 See [abaqus/README.md](abaqus/README.md) for the full skill index, upstream attribution, and client setup examples.
 See [CST/README.md](CST/README.md) for CST workflow skills.
