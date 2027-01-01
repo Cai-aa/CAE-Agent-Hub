@@ -629,8 +629,11 @@ def _call_openai_chat(base_url: str, api_key: str, model: str, messages: list[di
 
 
 def _system_prompt(ws_id: str) -> str:
-    skill_path = config.REPO / "skills" / "peridigm-fracture" / "SKILL.md"
-    skill_excerpt = skill_path.read_text(encoding="utf-8")[:3200] if skill_path.exists() else ""
+    # The bridge dispatches the step-by-step tools only, so it needs their rules and not those of peri_ask_*. The preface of
+    # that file is for agents that have both.
+    skill_path = config.REPO / "skills" / "peridigm-fracture" / "legacy.md"
+    text = skill_path.read_text(encoding="utf-8") if skill_path.exists() else ""
+    skill_excerpt = text[max(0, text.find("## Hard rules")):][:3200]
     return (
         "You are PeriPilot (v0.1), a deterministic solver-grounded engineering agent for Peridigm fracture "
         f"simulations (profile P1) operating on workspace '{ws_id}'.\n"

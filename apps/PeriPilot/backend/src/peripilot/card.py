@@ -22,7 +22,7 @@ import math
 import re
 from pathlib import Path
 
-from . import card_impact as ci, casespec as cs, clarify, config, impact, profile
+from . import card_impact as ci, casespec as cs, clarify, config, impact, profile, questions
 from .errors import PeriError
 
 FAMILY = "edge_crack_tension"
@@ -32,6 +32,7 @@ CARD_KEYS = ("material", "width", "height", "thickness", "crack_length", "pull_s
 THICKNESS_DEFAULT = 5e-3
 WIDTH_DEFAULT = 0.1
 CRACK_FRACTION = 0.2                 # of the width
+ROUNDED = 1e-3                         # a converted unit may be rounded (100 km/h -> 27.78 m/s); the exact value is kept
 LAYERS = {"quick": 3, "fine": 5}     # points through the thickness
 MIN_ACROSS = 30                      # points across the shorter in-plane side
 MAX_POINTS = 60_000
@@ -164,7 +165,7 @@ def parse(text: str) -> dict:
             put("width", v, s[0])
         elif re.search(r"高|长|tall|high|long", near + post[:2], re.I):
             put("height", v, s[0])
-        else:                                   # "a 10 cm plate", "10 厘米见方": a square plate
+        elif not re.search(r"上下|左右|两端|两头|两边|各|夹|\bgrip|\bclamp|\beach|\bends?\b", near + post[:8], re.I):      # "a 10 cm plate", "10 厘米见方": a square plate
             put("width", v, s[0]), put("height", v, s[0])
     return said
 
@@ -179,7 +180,10 @@ def check_said(text: str, said: dict, keys: tuple = CARD_KEYS) -> dict:
         if not quote or quote.lower() not in text.lower():
             raise PeriError("SPEC_PROVENANCE", f"{slot}: the quote is not in the user's request", slot=slot, quote=quote)
         if slot == "material":
-            hit = _find_material(quote)
+            hit, known = _find_material(quote), _find_material(str(value))
+            if not known:
+                raise PeriError("SPEC_PROVENANCE", f"this entry knows {sorted(_materials())}, not {value!r}; describe the case as a scene", slot=slot)
+            value = known[0] if value not in _materials() else value
             if value not in _materials() or not hit or hit[0] != value:
                 raise PeriError("SPEC_PROVENANCE", f"material {value!r} is not what {quote!r} says", slot=slot)
         elif (special := ci.check_special(slot, value, quote)) is not None:
@@ -194,8 +198,10 @@ def check_said(text: str, said: dict, keys: tuple = CARD_KEYS) -> dict:
                 u = re.findall(_UNIT, quote, re.I)
                 stated += [number(n) * UNIT[u[-1].lower()] for n in re.findall(_NUM, quote)] if u else []
             if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0 \
-                    or not any(math.isclose(value, s, rel_tol=1e-9) for s in stated):
+                    or not any(math.isclose(value, s, rel_tol=ROUNDED) for s in stated):
                 raise PeriError("SPEC_PROVENANCE", f"{slot} = {value} is not stated by {quote!r}", slot=slot, stated=stated)
+            if not any(math.isclose(value, s, rel_tol=1e-9) for s in stated):
+                value = min(stated, key=lambda s: abs(s - value))
         out[slot] = {"value": value, "quote": quote}
     return out
 
@@ -327,12 +333,12 @@ def _said_text(said: dict) -> list[str]:
     return out
 
 
-def render(card: dict) -> str:
+def render(card: dict, question: str | None = None) -> str:
     """The card in plain Chinese, as shown to the user."""
     p, n = card["plan"], card["plan"]["numerics"]
     two = card["family"] in ci.FAMILIES
     words = ci.said_text(card["said"], card["family"]) if two else _said_text(card["said"])
-    L = ["我准备这样算：", "", "**你说的**"] + [f"- {x}" for x in words or ["（没有给出具体数值）"]]
+    L = ["我准备这样算：", "", f"**要回答的问题：它{question or questions.QUESTIONS[QUESTION]['zh']}？**", "", "**你说的**"] + [f"- {x}" for x in words or ["（没有给出具体数值）"]]
     L += ["", "**我推荐的**（不合适可以改）"]
     for r in p["recommended"]:
         L.append(f"- {r['label']}：{r['why']}" + (f"。也可以选：{'、'.join(r['options'])}" if r["options"] else ""))
@@ -354,6 +360,7 @@ def render(card: dict) -> str:
     return "\n".join(L)
 
 
+QUESTION = "breaks"           # every card answers this one; other questions go through the description entry
 BOUND = "-energy"             # suffix of the companion case of an impact card
 
 

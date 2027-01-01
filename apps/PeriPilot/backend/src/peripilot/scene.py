@@ -10,7 +10,7 @@ stretch, contact constants, time step, output. The deck then takes the same way 
      "actions": [{"body": "bar", "where": "left", "do": "hold"},
                  {"body": "bar", "where": "right", "do": "move", "dir": "x", "distance": 0.01},
                  {"body": "ball", "where": "all", "do": "throw", "dir": "z", "speed": -20.0}],
-     "glued": [["a", "b"]], "duration": 0.001,
+     "glued": [["a", "b"]], "duration": 0.001, "question": {"id": "breaks", "body": "bar"},
      "stated": {"bodies.0.size": "a bar 100 x 20 x 20 mm", ...}}
 
 shape: box [Lx, Ly, Lz] | cylinder [diameter, length] with "axis" | sphere [diameter]. Lengths in metres.
@@ -18,6 +18,9 @@ where: all | left right (x) | front back (y) | bottom top (z) | rim (the edge ba
        middle_bottom (a strip across, for bending) | an expression in x, y, z in metres, in the body's own axes.
 do:    hold (all directions, or "dir") | move ("distance" by the end, smoothly) | pull ("speed", constant) | throw (initial
        "speed", whole body) | press ("pressure" on an end, ramped up over the first tenth of the time).
+
+question: what the user wants to know, one of questions.QUESTIONS (cracks, breaks, peak_force, first_damage, perforates,
+       final_size) about one body. Left out, one is recommended and shown to the user as chosen for them.
 
 `stated` gives, for every value the user stated, the user's own words. The words must be in the description and must
 contain the numbers. Every other value is shown to the user as chosen for them, whoever chose it."""
@@ -31,7 +34,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import bonds, clarify, deck as dk, geometry, impact, intake, profile
+from . import calibration, bonds, clarify, contract, deck as dk, geometry, impact, intake, profile, questions
 from .errors import PeriError
 
 SHAPES = {"box": 3, "cylinder": 2, "sphere": 1}
@@ -51,6 +54,7 @@ HOURGLASS = 0.1
 SOFT_E = 1e9                    # Pa; softer solids are taken to stretch far
 LARGE_DT = 0.7                  # further reduction of the time step for these bodies: they get shorter while they deform
 FINE_POINTS = 10_000            # the bond-associated form costs about eight times as much per point
+NUMBER_POINTS = 2_500           # the same, when the answer is a number: it is computed on three grids, and the finest has to be affordable
 FRAMES = 80
 
 
@@ -120,7 +124,7 @@ def check(s: dict) -> dict:
     """Validated copy with the optional fields filled by their neutral values."""
     if not isinstance(s, dict) or not s.get("bodies"):
         _bad("a scene needs 'bodies'")
-    extra = set(s) - {"bodies", "actions", "glued", "duration", "stated", "note"}
+    extra = set(s) - {"bodies", "actions", "glued", "duration", "stated", "note", "question"}
     if extra:
         _bad(f"unknown scene entries {sorted(extra)}")
     out = {"bodies": [], "actions": [], "glued": [], "duration": s.get("duration"), "stated": dict(s.get("stated") or {})}
@@ -170,6 +174,11 @@ def check(s: dict) -> dict:
         if len(g) != 2 or not set(g) <= set(names):
             _bad(f"glued pair {g!r} names unknown bodies")
         out["glued"].append(list(g))
+    q = s.get("question")
+    if q is not None:
+        if q.get("id") not in questions.QUESTIONS or q.get("body") not in names:
+            _bad(f"question needs 'id' (one of {sorted(questions.QUESTIONS)}) and 'body' (one of {names})")
+        out["question"] = {"id": q["id"], "body": q["body"]}
     if out["duration"] is not None and _nums(out["duration"], 1, "duration")[0] <= 0:
         _bad("duration must be positive")
     return out
@@ -231,8 +240,30 @@ def check_stated(text: str, s: dict) -> dict:
     return ok
 
 
-def unused(text: str, quotes: list[str]) -> list[str]:
-    """Numbers with a unit that no quote covers."""
+UNIT = {"mm": 1e-3, "cm": 1e-2, "m": 1.0, "毫米": 1e-3, "厘米": 1e-2, "米": 1.0, "s": 1.0, "ms": 1e-3, "us": 1e-6, "µs": 1e-6, "秒": 1.0, "毫秒": 1e-3,
+        "微秒": 1e-6, "m/s": 1.0, "mpa": 1e6, "gpa": 1e9, "兆帕": 1e6}
+LENGTHS, TIMES = {"mm", "cm", "m", "毫米", "厘米", "米"}, {"s", "ms", "us", "µs", "秒", "毫秒", "微秒"}
+
+
+def _used(s: dict) -> dict:
+    """The values of the scene by kind. A number of the text that is one of them was used, even if the quote names another place."""
+    L = [x for b in s["bodies"] for x in b["size"] + ([b["crack"]["length"]] if b.get("crack") else [])]
+    L += [abs(a["distance"]) for a in s["actions"] if a.get("distance")] + [float(x) for a in s["actions"] for x in NUMBER.findall(str(a["where"]))]
+    v = [abs(a["speed"]) for a in s["actions"] if a.get("speed")]
+    fall = [abs(a["speed"]) ** 2 / (2 * 9.81) for a in s["actions"] if a["do"] == "throw" and a.get("speed")]
+    P = [abs(a["pressure"]) for a in s["actions"] if a.get("pressure")] + [x for b in s["bodies"] if isinstance(b["material"], dict) for k, x in b["material"].items() if k in ("E", "ft", "yield")]
+    return {"length": L + fall, "time": [s["duration"]] if s.get("duration") else [], "speed": v, "stress": P}
+
+
+def unused(text: str, quotes: list[str], s: dict | None = None) -> list[str]:
+    """Numbers with a unit that no quote covers and that are not a value of the scene `s`."""
+    have = _used(s) if s else {}
+
+    def used(m) -> bool:
+        x = re.fullmatch(r"([\d.]+)\s*(\D.*)", m[0])
+        u = x[2].lower()
+        kind = "length" if u in LENGTHS else "time" if u in TIMES else "speed" if u == "m/s" else "stress" if u in ("mpa", "gpa", "兆帕") else ""
+        return any(math.isclose(float(x[1]) * UNIT[u], y, rel_tol=.01) for y in have.get(kind, ()))
     low, cover = text.lower(), []
     for q in quotes:
         i = low.find(q.lower())
@@ -240,7 +271,7 @@ def unused(text: str, quotes: list[str]) -> list[str]:
             cover.append((i, i + len(q)))
             i = low.find(q.lower(), i + 1)
     pat = re.compile(r"\d+(?:\.\d+)?\s*(?:mm|cm|km|m/s|m|ms|us|µs|s|gpa|mpa|kg|kn|n|%|度|°|毫米|厘米|米|微秒|毫秒|秒|兆帕|公里|倍)", re.I)
-    return list(dict.fromkeys(m[0] for m in pat.finditer(text) if not any(a <= m.start() and m.end() <= b for a, b in cover)))
+    return list(dict.fromkeys(m[0] for m in pat.finditer(text) if not any(a <= m.start() and m.end() <= b for a, b in cover) and not used(m)))
 
 
 # ---------------------------------------------------------------- build
@@ -259,10 +290,14 @@ def spacing(s: dict) -> float:
     """Rows through the thinnest side of the deforming bodies, coarser only if the point count demands it."""
     free = [b for b in s["bodies"] if not _held(s, b["name"])] or s["bodies"]
     thin = min(min(b["size"]) for b in free)
-    n, target = LAYERS, FINE_POINTS if form(s) == FINE else TARGET_POINTS
+    number = questions.QUESTIONS.get((s.get("question") or {}).get("id"), {}).get("kind") == "number"
+    n, target = LAYERS, (min(FINE_POINTS, NUMBER_POINTS) if number else FINE_POINTS) if form(s) == FINE else TARGET_POINTS
     while _total(s, thin / (n + 1)) <= target and n < 12:
         n += 1
     h = thin / n
+    flat = min((min(b["size"]) for b in free if b["shape"] == "box" and b["breaks"]), default=thin)
+    if flat > thin:                                             # a ball sets the grid: the plate keeps its thickness, which its bending depends on
+        h = flat / math.ceil(flat / h - 1e-9)
     N = _total(s, h)
     if N > MAX_POINTS:
         raise PeriError("USAGE", f"about {N:.0f} points are needed to resolve the thinnest part ({thin:g} m), over the limit {MAX_POINTS}. "
@@ -275,10 +310,12 @@ def _total(s: dict, h: float) -> float:
 
 
 def lattice(b: dict, h: float) -> tuple[np.ndarray, np.ndarray]:
-    """(points in the body's own axes, half sizes). Counts are even, so symmetry planes lie between rows."""
+    """(points in the body's own axes, half sizes). Counts are even, so symmetry planes lie between rows, unless an uncracked
+    side is a whole number of rows already: its size is then kept."""
     size = b["size"]
     if b["shape"] == "box":
-        n = [max(2, 2 * round(L / h / 2)) if L / h > 7 else max(1, round(L / h)) for L in size]
+        fits = lambda x: b.get("crack") is None and abs(x - round(x)) < 1e-6 * x
+        n = [max(2, 2 * round(L / h / 2)) if L / h > 7 and not fits(L / h) else max(1, round(L / h)) for L in size]
     else:
         ax = AX[b["axis"]]
         D = size[0]
@@ -296,6 +333,15 @@ def lattice(b: dict, h: float) -> tuple[np.ndarray, np.ndarray]:
     return P, np.abs(P).max(0) + h / 2
 
 
+def _off_ties(f: float, m: float) -> float:
+    """Smallest extension (in spacings) that keeps the end of a crack, `f` spacings from the face, away from every place
+    where a bond can cross the crack plane midway between two rows."""
+    k = np.arange(-int(m), int(m) + 1)
+    x = np.unique(np.concatenate([.5 + k * (a + .5) / n for n in range(1, int(m) + 1) for a in range(n)]) % 1)
+    gap = lambda e: float(np.abs((f + e - x + .5) % 1 - .5).min())
+    return next((float(e) for e in np.arange(0, .3, .01) if gap(e) > 2 * profile.PC_END_TIE_TOL), 0.0)
+
+
 def where(expr: str, P: np.ndarray, half: np.ndarray, h: float) -> np.ndarray:
     if expr == "all":
         return np.ones(len(P), bool)
@@ -311,13 +357,15 @@ def where(expr: str, P: np.ndarray, half: np.ndarray, h: float) -> np.ndarray:
     return geometry.eval_region(expr, P)
 
 
-def build(s: dict, out: Path) -> dict:
-    """Write the deck of a checked scene into `out`. Returns what was chosen, for the card."""
+def build(s: dict, out: Path, grid: dict | None = None) -> dict:
+    """Write the deck of a checked scene into `out`. Returns what was chosen, for the card. `grid` {"h", "horizon", "band",
+    "duration"} rebuilds the same scene with other points: horizon, held bands and duration stay as they were."""
     out.mkdir(parents=True, exist_ok=True)
-    h = spacing(s)
-    d = float(clarify.M_TARGET * h)
+    h = grid["h"] if grid else spacing(s)
+    d = grid["horizon"] if grid else float(clarify.M_TARGET * h)
+    band = grid["band"] if grid else h                          # the spacing that sets the width of held bands
     r = h                                                       # contact radius
-    parts, mats, chosen = [], [], {"spacing": h, "horizon": d, "bodies": {}, "notes": []}
+    parts, mats, chosen = [], [], {"spacing": h, "horizon": d, "bodies": {}, "notes": [], "other_calibration": {}}
     for b in s["bodies"]:
         P, half = lattice(b, h)
         m, zh = material(b["material"])
@@ -386,6 +434,9 @@ def build(s: dict, out: Path) -> dict:
                 s0, how = profile.s0_from_strength(m["ft"], m["E"]), f"强度 {m['ft'] / 1e6:g} 兆帕"
             else:
                 raise PeriError("SPEC_SCHEMA", f"{b['name']} may break, but its material has no strength (ft) or fracture energy (G0)")
+            if not b["crack"] and m.get("G0") and m.get("ft"):          # both can be defended for a body without a crack
+                chosen["other_calibration"][f"D {b['name']}"] = other = profile.s0_from_G0(m["G0"], m["E"], m["nu"], d)
+                chosen["bodies"][b["name"]]["load_factor"] = calibration.factor(s0, other)
             D["Damage Models"][f"D {b['name']}"] = {"Damage Model": "Critical Stretch", **profile.critical_stretch_params(s0)}
             bd["Damage Model"] = f"D {b['name']}"
             chosen["bodies"][b["name"]]["breaks_at"] = how
@@ -398,6 +449,8 @@ def build(s: dict, out: Path) -> dict:
             f = L / h - .5 + .5
             if abs(f - round(f)) < .1:                          # off the lattice tie (R-PC-03)
                 L += .1 * h
+            L += _off_ties(L / h, d / h) * h
+            chosen["crack_length"] = L
             x0, x1 = (-p["half"][0] - h, -p["half"][0] + L) if c["from"] == "left" else (p["half"][0] - L, p["half"][0] + h)
             n, o = AX[c["normal"]], 3 - AX[c["normal"]]        # crack plane normal y or z; o is the other of the two
             at = round(c["at"] / h) * h if round(2 * p["half"][n] / h) % 2 == 0 else (round(c["at"] / h - .5) + .5) * h
@@ -418,6 +471,8 @@ def build(s: dict, out: Path) -> dict:
     Kb = [profile.moduli(m["E"], m["nu"]) for m in mats]
     touching = [(i, j) for i, j in pairs]
     ks = max((impact.spring(Kb[i][0], Kb[j][0]) for i, j in touching), default=0.0)
+    if grid:
+        ks = impact.finer_spring(ks, d / clarify.M_TARGET, h)
     for k, (p, m) in enumerate(zip(parts, mats)):
         if _held(s, p["b"]["name"]):
             continue
@@ -430,6 +485,8 @@ def build(s: dict, out: Path) -> dict:
     c = [math.sqrt(m["E"] / m["rho"]) for m in mats]
     travel = max(max(p["b"]["size"]) / ck for p, ck in zip(parts, c) if not _held(s, p["b"]["name"]))
     T = s["duration"]
+    if grid:                                                    # also if the scene names a duration: the parent may have been lengthened
+        T = grid["duration"]
     if T is None:
         v = max((abs(a["speed"]) for a in s["actions"] if a["do"] == "throw"), default=0.0)
         if v:
@@ -443,7 +500,7 @@ def build(s: dict, out: Path) -> dict:
     bc: dict = {}
     for q, a in enumerate(s["actions"]):
         k = names.index(a["body"])
-        ids = np.nonzero(where(a["where"], parts[k]["P"], parts[k]["half"], h))[0] + 1 + start[k]
+        ids = np.nonzero(where(a["where"], parts[k]["P"], parts[k]["half"], band))[0] + 1 + start[k]
         if not len(ids):
             _bad(f"action {q}: {a['where']!r} selects no point of {a['body']}")
         ns = f"A{q + 1} Node Set"
@@ -477,6 +534,8 @@ def build(s: dict, out: Path) -> dict:
                    "Output Variables": {k: True for k in ("Displacement", "Velocity", "Damage", "Number_Of_Neighbors")}}
     if "Damage Models" not in D:
         D["Output"]["Output Variables"].pop("Damage")
+    if (s.get("question") or {}).get("id") == "peak_force":
+        D["Output"]["Output Variables"]["Force_Density"] = True
     dk.save(D, out / "input.yaml")
     chosen.update(points=len(X), steps=int(T / dt), final_time=T)
     return chosen
@@ -498,13 +557,17 @@ def describe(s: dict, ok: dict) -> tuple[list[str], list[str]]:
     yes, no = [], []
 
     def line(text: str, *paths: str):
-        (yes if all(any(p == q or p.startswith(q + ".") for q in ok) for p in paths) else no).append(text)
+        if all(any(p == q or p.startswith(q + ".") for q in ok) for p in paths):
+            return yes.append(text)
+        words = list(dict.fromkeys(w for q, w in ok.items() if any(q == p or q.startswith(p.rsplit(".", 1)[0] + ".") for p in paths)))
+        no.append(text + (f"（你说的是“{'”“'.join(words)}”，其余是我定的）" if words and paths[0].startswith("actions.") else ""))
 
     for i, b in enumerate(s["bodies"]):
         n = b["name"]
         L = [_mm(x) for x in b["size"]]
         line(f"{n}：{ {'box': '方块 ' + ' × '.join(L), 'cylinder': f'圆柱，直径 {L[0]}、长 ' + L[-1], 'sphere': '球，直径 ' + L[0]}[b['shape']]} 毫米", f"bodies.{i}.size")
-        line(f"{n} 的材料：{material(b['material'])[1]}", f"bodies.{i}.material")
+        own = b["material"] if isinstance(b["material"], dict) else {}
+        line(f"{n} 的材料：{material(b['material'])[1]}", *([f"bodies.{i}.material.{k}" for k in own if k != "like"] or [f"bodies.{i}.material"]))
         if b["crack"]:
             line(f"{n} 有一条从{WHEREZH[b['crack']['from']]}开始、长 {_mm(b['crack']['length'])} 毫米的裂纹", f"bodies.{i}.crack")
         if any(b["tilt"]):
@@ -524,13 +587,35 @@ def describe(s: dict, ok: dict) -> tuple[list[str], list[str]]:
     return yes, no
 
 
+CONSTANT = {"rho": "密度", "E": "弹性模量", "nu": "泊松比", "yield": "屈服应力", "G0": "断裂能", "ft": "强度"}
+
+
+def _source(card: dict, name: str) -> str:
+    """Who gave the constants of a body: the user, by their own words, the scene, or the table."""
+    i = next(k for k, b in enumerate(card["scene"]["bodies"]) if b["name"] == name)
+    m, shown = card["scene"]["bodies"][i]["material"], card["chosen"]["bodies"][name]
+    given = [k for k in CONSTANT if isinstance(m, dict) and k in m]
+    whole = f"bodies.{i}.material" in card["stated"]
+    said = [k for k in given if whole or f"bodies.{i}.material.{k}" in card["stated"]]
+    rest = [k for k in given if k not in said]
+    left = [k for k in ("rho", "E", "nu", "yield") if k in shown and k not in given]
+    out = ([f"你给的：{'、'.join(CONSTANT[k] for k in said)}"] if said else []) + ([f"我定的：{'、'.join(CONSTANT[k] for k in rest)}"] if rest else [])
+    if left or not given:
+        out.append(("其余是" if out else "") + "手册常用值，未标定")
+    return "；".join(out)
+
+
 def render(card: dict) -> str:
     c, (yes, no) = card["chosen"], card["lines"]
-    L = ["我准备这样算：", "", "**你说的**"] + [f"- {x}" for x in yes or ["（没有给出具体数值）"]]
+    q = card["question"]
+    ask = f"**要回答的问题：{q['body']} {questions.QUESTIONS[q['id']]['zh']}？**" + ("" if q["source"] == "user" else "（按你的描述推荐的，想知道别的请告诉我）")
+    L = ["我准备这样算：", "", ask, "", "**你说的**"] + [f"- {x}" for x in yes or ["（没有给出具体数值）"]]
     L += ["", "**我替你定的**（不合适请告诉我）"] + [f"- {x}" for x in no]
     for n, b in c["bodies"].items():
         L.append(f"- {n} 的材料常数：密度 {b['rho']:g}，弹性模量 {b['E'] / 1e9:.4g} GPa，泊松比 {b['nu']:g}"
-                 + (f"，屈服应力 {b['yield'] / 1e6:g} 兆帕" if "yield" in b else "") + (f"；断裂按{b['breaks_at']}" if "breaks_at" in b else "") + "（手册常用值，未标定）")
+                 + (f"，屈服应力 {b['yield'] / 1e6:g} 兆帕" if "yield" in b else "") + (f"；断裂按{b['breaks_at']}" if "breaks_at" in b else "") + f"（{_source(card, n)}）")
+        if "load_factor" in b:
+            L.append(f"- {n} 的{calibration.before(b['load_factor'])}")
     big = {n: b for n, b in c["bodies"].items() if b.get("large")}
     if big:
         L.append(f"- {'、'.join(big)} 按大变形计算（{'精细算法，较慢' if FINE in [b['large'] for b in big.values()] else '普通算法：场景里有会断裂的物体，不能用精细算法'}）")
@@ -545,6 +630,39 @@ def render(card: dict) -> str:
     return "\n".join(L)
 
 
+def _contract(s: dict, ok: dict, chosen: dict, deck: Path, text: str) -> dict:
+    """The contract of the built deck. Every scene value is listed with the user's words or as chosen."""
+    r = contract.read(deck)
+    if s.get("question"):
+        i = r["names"].index(s["question"]["body"])
+        q = {"id": s["question"]["id"], "body": i, "source": "user" if "question.id" in ok else "recommended", **({"quote": ok["question.id"]} if "question.id" in ok else {})}
+    else:
+        q = questions.recommend(r, text)
+    src = []
+    for g in ("bodies", "actions"):
+        for i, x in enumerate(s[g]):
+            for k, v in x.items():
+                p = f"{g}.{i}.{k}"
+                hit = next((o for o in ok if p == o or o.startswith(p + ".")), None)
+                if v is not None and k != "name":
+                    src.append({"what": p, "value": v, "source": "user", "quote": ok[hit]} if hit else {"what": p, "value": v, "source": "recommended"})
+    c = contract.make(deck, "scene", q, src, text)
+    timed = [(i, a) for i, a in enumerate(s["actions"]) if a["do"] in ("move", "pull")]
+    if timed:                                                   # who set the loading speed: only a chosen one may be varied
+        said = "duration" in ok or any(f"actions.{i}.speed" in ok for i, a in timed)
+        c["rate"] = "stated" if said else "chosen"
+    if chosen["other_calibration"]:
+        c["other_calibration"] = chosen["other_calibration"]
+    return c
+
+
+def rebuild(s: dict, parent: dict):
+    """For probe.derive: the same scene on another grid."""
+    n, d = parent["numerics"], max(b["horizon"] for b in parent["physics"]["bodies"])
+    band = parent.get("band", n["h"])
+    return lambda out, h: build(s, out, {"h": h, "horizon": d, "band": band, "duration": n["t_final"]})
+
+
 def new(decks: Path, name: str, text: str, scene: dict) -> dict:
     """Build the deck of a described scene and return the card. Running it needs `confirm`."""
     import shutil
@@ -557,9 +675,18 @@ def new(decks: Path, name: str, text: str, scene: dict) -> dict:
         rep = intake.audit(tmp / "input.yaml")
         if not rep["ok"]:
             raise PeriError("CHECK_FAILED:deck", "the built deck has errors", findings=[f for f in rep["findings"] if f["level"] == "error"])
-        card = {"status": "waiting_for_confirmation", "text": text, "scene": s, "stated": ok, "chosen": chosen,
-                "lines": describe(s, ok), "unused": unused(text, list(ok.values()))}
-        card["token"] = hashlib.sha256(json.dumps([text, s, (tmp / "input.yaml").read_text()], sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:12]
+        c = _contract(s, ok, chosen, tmp / "input.yaml", text)
+        contract.save(c, tmp)
+        need = questions.outputs(c["question"], c)
+        have = dk.load(tmp / "input.yaml")["Output"]["Output Variables"]
+        if any(v not in have for v in need):                    # the recommended question may need one more output
+            d = dk.load(tmp / "input.yaml")
+            d["Output"]["Output Variables"].update({v: True for v in need})
+            dk.save(d, tmp / "input.yaml")
+            contract.save(_contract(s | {"question": {"id": c["question"]["id"], "body": c["names"][c["question"]["body"]]}}, ok, chosen, tmp / "input.yaml", text), tmp)
+        card = {"status": "waiting_for_confirmation", "text": text, "question": c["question"] | {"body": c["names"][c["question"]["body"]]}, "scene": s, "stated": ok, "chosen": chosen,
+                "lines": describe(s, ok), "unused": unused(text, list(ok.values()), s)}
+        card["token"] = token(text, s, contract.load(tmp))
         (tmp / "scene.json").write_text(json.dumps(card, indent=1, ensure_ascii=False) + "\n")
         old = out / "scene.json"
         if out.exists() and (not old.exists() or json.loads(old.read_text())["status"] == "confirmed"):
@@ -572,16 +699,22 @@ def new(decks: Path, name: str, text: str, scene: dict) -> dict:
     return {"status": card["status"], "token": card["token"], "text": render(card) + ("\n\n要留意：" + "；".join(warn) if warn else ""), "chosen": chosen}
 
 
-def confirm(decks: Path, name: str, token: str, quote: str) -> dict:
+def token(text: str, s: dict, c: dict) -> str:
+    return hashlib.sha256(json.dumps([text, s, c["hash"]], sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:12]
+
+
+def confirm(decks: Path, name: str, given: str, quote: str) -> dict:
     p = decks / name / "scene.json"
     if not p.exists():
         raise PeriError("SPEC_BAD_PATH", f"no described scene {name!r}")
     c = json.loads(p.read_text())
-    now = hashlib.sha256(json.dumps([c["text"], c["scene"], (p.parent / "input.yaml").read_text()], sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:12]
-    if token != c["token"] or token != now:
+    if given != c["token"] or given != token(c["text"], c["scene"], contract.load(p.parent)):
         raise PeriError("SPEC_CONFIRM_MISMATCH", "the scene changed since it was shown; show it again")
     if not (quote or "").strip():
         raise PeriError("SPEC_PROVENANCE", "confirmation needs the user's own words")
+    k = contract.load(p.parent)
+    contract.save(contract.freeze(k, quote), p.parent)
+    contract.verify_frozen(p.parent, p.parent / "input.yaml")   # nothing changed between showing and accepting
     c.update(status="confirmed", confirmed_with=quote)
     p.write_text(json.dumps(c, indent=1, ensure_ascii=False) + "\n")
     return {"deck": name, "confirmed": True, "next": "deck run"}

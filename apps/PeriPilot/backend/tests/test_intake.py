@@ -2,6 +2,7 @@
 wait for the user."""
 import copy
 import json
+import shutil
 from pathlib import Path
 
 import numpy as np
@@ -117,7 +118,11 @@ def test_from_broken_yaml_to_result(tmp_path, capsys):
     d["Materials"]["Glass"]["Density"] = 2440
     ren(d, "Rim Node Set", "Rim")
     d["Boundary Conditions"]["Hold"]["Node Set"] = "Rim"
-    p, ws = save(tmp_path, d), tmp_path / "ws"
+    ws = tmp_path / "ws"
+    (ws / "mine").mkdir(parents=True)
+    p = save(ws / "mine", d)
+    for f in tmp_path.glob("*.txt"):
+        shutil.copy2(f, ws / "mine")
     rc, out = peri(capsys, ws, "deck", "audit", p)
     assert rc == 0 and not out["data"]["ok"] and out["data"]["counts"]["error"] == 3
     rc, out = peri(capsys, ws, "deck", "repair", p, "d1")
@@ -146,7 +151,7 @@ def test_a_law_too_weak_for_the_deformation_is_named_and_can_be_replaced(tmp_pat
     kept = dk.load(intake.repair(tmp_path / "s/input.yaml", tmp_path / "r1")["deck"])
     assert next(iter(kept["Materials"].values()))["Material Model"] == "Elastic"          # never changed unasked
     r = intake.repair(tmp_path / "s/input.yaml", tmp_path / "r2", (f[0]["fix"]["id"],))
-    assert next(iter(dk.load(r["deck"])["Materials"].values()))["Material Model"] == "Elastic Correspondence"
+    assert next(iter(dk.load(r["deck"])["Materials"].values()))["Material Model"] == "Elastic Bond Associated Correspondence"
     assert r["audit"]["ok"] and not [x for x in r["audit"]["findings"] if x["code"] == "large"]
 
 

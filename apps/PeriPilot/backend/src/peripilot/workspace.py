@@ -37,6 +37,18 @@ class Workspace:
             return self.root / sub / f"{s}{suffix}"
         return self._inside(Path(s)) if self.root else Path(s)
 
+    def file(self, arg: str | Path) -> Path:
+        """A file the caller names by its path. A relative path is looked up in the workspace first."""
+        p = Path(arg).expanduser()
+        if not self.root:
+            return p
+        if not p.is_absolute() and (self.root / p).exists():
+            p = self.root / p
+        try:
+            return self._inside(p)
+        except PeriError as e:
+            raise PeriError("USAGE", f"{e.message}; copy the file, with the files it names, into {self.root}") from None
+
     def spec(self, arg) -> Path:
         return self._resolve(arg, "specs", ".json")
 

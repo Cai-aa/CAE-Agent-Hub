@@ -13,6 +13,8 @@ from typing import Union
 
 import yaml
 
+from .errors import PeriError
+
 Scalar = Union[bool, int, float, str]
 Deck = dict  # dict[str, Scalar | Deck], insertion-ordered
 
@@ -132,6 +134,16 @@ _Dumper.add_representer(str, lambda dm, s: dm.represent_scalar("tag:yaml.org,200
 
 def dumps_yaml(deck: Deck) -> str:
     return yaml.dump({"Peridigm": deck}, Dumper=_Dumper, sort_keys=False, default_flow_style=False, width=float("inf"))
+
+
+def beside(folder: str | Path, name) -> Path:
+    """The file `name` of a deck in `folder`. A deck may name only files below its own folder: absolute paths, `..` and
+    links that lead outside are refused, so that a deck can neither read nor overwrite anything else."""
+    folder, name = Path(folder), str(name)
+    p = folder / name
+    if Path(name).is_absolute() or ".." in Path(name).parts or not p.resolve().is_relative_to(folder.resolve()):
+        raise PeriError("USAGE", f"the deck names a file outside its own folder: {name!r}; put the file next to the deck and use its plain name")
+    return p
 
 
 def load(path: str | Path) -> Deck:

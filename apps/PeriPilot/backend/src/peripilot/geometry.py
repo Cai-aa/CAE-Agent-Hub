@@ -31,6 +31,10 @@ def eval_region(expr: str, X: np.ndarray) -> np.ndarray:
             return -ev(n.operand)
         if isinstance(n, ast.UnaryOp) and isinstance(n.op, ast.Not):
             return ~np.asarray(ev(n.operand), bool)
+        if isinstance(n, ast.BinOp) and isinstance(n.op, (ast.BitAnd, ast.BitOr)):
+            if not all(isinstance(v, (ast.Compare, ast.BoolOp, ast.BinOp, ast.UnaryOp)) and np.asarray(ev(v)).dtype == bool for v in (n.left, n.right)):
+                raise PeriError("COMPILE_FAILED", f"region {expr!r}: write 'and' / 'or', or put each comparison joined by & or | in brackets")
+            return (np.logical_and if isinstance(n.op, ast.BitAnd) else np.logical_or)(ev(n.left), ev(n.right))
         if isinstance(n, ast.BinOp) and type(n.op) in _BIN:
             return _BIN[type(n.op)](ev(n.left), ev(n.right))
         if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "abs" and len(n.args) == 1:

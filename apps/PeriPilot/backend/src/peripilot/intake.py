@@ -11,9 +11,12 @@ It is `physics` otherwise: it is only proposed, and `repair` applies it when the
 """
 from __future__ import annotations
 
+import ast
 import copy
 import json
 import math
+import operator
+import os
 import re
 import shutil
 import subprocess
@@ -40,6 +43,8 @@ BC_TYPES = {"Prescribed Displacement", "Initial Displacement", "Initial Velocity
 VOLUME_RANGE = (0.8, 1.25)      # local volume change of unbroken material; solids change far less, so outside this the
                                 # material law has left its range (a linear elastic bar at twice its length did)
 LARGE_STRAIN = 0.2              # above this mean strain the LPS solids lose volume
+LARGE_STEP = 0.6                # correspondence bodies deform far and get stiffer per spacing: a bar at twice its length diverged
+                                # at 0.8 of the small-strain limit and ran at 0.5
 MAX_PAIR_POINTS = 120_000       # above this the bond-level checks are skipped and say so
 
 
@@ -89,7 +94,7 @@ class Audit:
     def run(self) -> "Audit":
         if self.d is None:
             return self
-        for f in (self.form, self.references, self.points, self.materials, self.nonlocal_, self.boundary, self.large, self.contact, self.time, self.output):
+        for f in (self.form, self.references, self.points, self.materials, self.nonlocal_, self.boundary, self.cracks, self.large, self.contact, self.time, self.output):
             try:
                 f()
             except Exception as e:          # a check that cannot decide says so; it never passes silently
@@ -143,7 +148,11 @@ class Audit:
 
     def points(self) -> None:
         ds = self.sec("Discretization")
-        f = self.dir / str(ds.get("Input Mesh File", ""))
+        try:
+            f = dk.beside(self.dir, ds.get("Input Mesh File", ""))
+        except PeriError as e:
+            self.add("error", "file", f"点云或网格文件 {ds.get('Input Mesh File')!r} 不在输入文件所在的文件夹里：{e.message}")
+            return
         if not f.is_file():
             self.add("error", "file", f"找不到点云或网格文件 {ds.get('Input Mesh File')!r}")
             return
@@ -221,8 +230,8 @@ class Audit:
                 self.add("warning", "horizon", f"block_{b} 的作用范围是点距的 {m:.2f} 倍，偏小（通常约 3 倍）")
             elif m > 6.5:
                 self.add("warning", "horizon", f"block_{b} 的作用范围是点距的 {m:.1f} 倍：很慢，而且裂纹会变粗")
-            elif abs(m - round(m)) < 1e-3:
-                self.add("warning", "horizon", f"block_{b} 的作用范围正好是点距的 {round(m)} 倍：刚好在边上的邻居算不算，取决于舍入误差")
+            elif float(np.abs(geometry.lattice_shells(d, self.h) - d).min()) < profile.SHELL_CLEARANCE * self.h:
+                self.add("warning", "horizon", f"block_{b} 的作用范围（点距的 {m:.4g} 倍）正好等于某些邻居的距离：这些邻居算不算，取决于舍入误差")
             dm = self.sec("Damage Models").get(bk.get("Damage Model"))
             mt = self.info.get("materials", {}).get(bk.get("Material"))
             s0 = profile.read_critical_stretch(dm) if dm else None
@@ -241,9 +250,9 @@ class Audit:
                 if re.fullmatch(r"[\d\s,]+", t):
                     out[k] = np.array(re.split(r"[\s,]+", t.strip()), int)
                 else:
-                    f = self.dir / t
+                    f = dk.beside(self.dir, t)
                     out[k] = np.loadtxt(f, dtype=int, ndmin=1) if f.is_file() and f.stat().st_size else np.array([], int) if f.is_file() else None
-            except ValueError:
+            except (ValueError, PeriError):
                 out[k] = None
         return out
 
@@ -261,7 +270,7 @@ class Audit:
         text = self.sec("Discretization").get("Type") == "Text File"
         for k, ids in sets.items():
             if ids is None:
-                self.add("error", "file", f"点集 {k} 的文件找不到或读不了")
+                self.add("error", "file", f"点集 {k} 的文件找不到、读不了，或不在输入文件所在的文件夹里")
             elif not len(ids):
                 self.add("error", "nodeset", f"点集 {k} 是空的：这个条件不会起作用")
             elif self.X is not None and (ids.min() < 1 or ids.max() > len(self.X)):
@@ -283,9 +292,59 @@ class Audit:
                     if c2 == bc.get("Coordinate") and s & s2:
                         self.add("error", "boundary", f"边界条件 {n} 和 {n2} 在同一方向上规定了同一批点（{len(s & s2)} 个），互相冲突")
                 used.append((n, bc.get("Coordinate"), s))
+                self._layer(n, bc, sets[ns])
         kinds = {b.get("Type") for b in self.sec("Boundary Conditions").values() if isinstance(b, dict)}
         if not kinds:
             self.add("error", "boundary", "没有任何载荷或初速度：什么都不会发生")
+
+    def _layer(self, n: str, bc: dict, ids: np.ndarray) -> None:
+        """A held or driven layer thinner than the horizon lets the bonds behind it act as a free surface."""
+        if self.X is None or not hasattr(self, "h") or not len(ids) or ids.min() < 1 or ids.max() > len(self.X):
+            return
+        for b in sorted(set(self.blk[ids - 1].tolist())):
+            q = ids[self.blk[ids - 1] == b] - 1
+            d, (_, th) = self.num(self.blocks().get(b, {}), "Horizon"), geometry.layer_axis(self.X[q], self.X[self.blk == b], self.h)
+            if d and th < d * (1 - 1e-6):
+                self.add("warning", "layer", f"边界条件 {n} 只作用在 block_{b} 的 {th:.3g} 米厚的一层，比作用范围 {d:.3g} 米薄：边界附近的受力会不准")
+
+    def cracks(self) -> None:
+        """Initial cracks (bond filters inside a body): they cut bonds, do not run through points, end off a tie."""
+        planes = {k: f for k, f in self.sec("Discretization").get("Bond Filters", {}).items() if isinstance(f, dict) and f.get("Type") == "Rectangular_Plane"}
+        if not planes or self.X is None or not hasattr(self, "h"):
+            return
+        if len(self.X) > MAX_PAIR_POINTS:
+            self.add("note", "crack", "点太多，没有检查初始裂纹")
+            return
+        done = {k: 0 for k in planes}
+        P = {b: (np.nonzero(self.blk == b)[0], self.num(k, "Horizon")) for b, k in self.blocks().items()}
+        for name, f in planes.items():
+            n, ub = (np.array([float(f[f"{w}_{c}"]) for c in "XYZ"]) for w in ("Normal", "Bottom_Unit_Vector"))
+            r0, ua, e = np.array([float(f[f"Lower_Left_Corner_{c}"]) for c in "XYZ"]), np.cross(ub, n), profile.PC_END_TIE_TOL * self.h
+            for b, (ix, d) in P.items():
+                Q = self.X[ix]
+                if len(Q) < 2 or not d or np.abs((Q - r0) @ n).min() > d:
+                    continue
+                p = bonds.pairs_within(Q, d)
+                cut = bonds.cut_by_rectangular_plane(Q, p, f)
+                done[name] += int(cut.sum())
+                if not cut.any():
+                    continue
+                on = (np.abs((Q - r0) @ n) < 1e-6 * self.h) & ((Q - r0) @ ub > -e) & ((Q - r0) @ ub < f["Bottom_Length"] + e) & ((Q - r0) @ ua > -e) & ((Q - r0) @ ua < f["Side_Length"] + e)
+                if on.any():
+                    self.add("error", "crack", f"初始裂纹 {name} 的平面正好穿过 {int(on.sum())} 个点：哪些连接被切断取决于舍入误差",
+                             {"kind": "physics", "merge": True, "id": "crack_" + re.sub(r"\W+", "_", name), "what": "把裂纹平面沿法向移动半个点距", "path": ["Discretization", "Bond Filters", name],
+                              "value": {f"Lower_Left_Corner_{c}": float(x) for c, x in zip("XYZ", r0 + n * self.h / 2)}})
+                    continue
+                grow = lambda s: f | {"Bottom_Length": f["Bottom_Length"] + 2 * s, "Side_Length": f["Side_Length"] + 2 * s,
+                                      **{f"Lower_Left_Corner_{c}": float(x) for c, x in zip("XYZ", r0 - s * (ub + ua))}}
+                tie = bonds.cut_by_rectangular_plane(Q, p, grow(e)) & ~bonds.cut_by_rectangular_plane(Q, p, grow(-e))
+                if tie.any():
+                    self.add("error", "crack", f"初始裂纹 {name} 的端点正好压在两排点的中线上：有 {int(tie.sum())} 个连接断不断取决于舍入误差",
+                             {"kind": "physics", "merge": True, "id": "crack_" + re.sub(r"\W+", "_", name), "what": f"把裂纹向两端各延长 {.1 * self.h:.3g} 米（点距的十分之一）", "path": ["Discretization", "Bond Filters", name],
+                              "value": {k: v for k, v in grow(.1 * self.h).items() if k != "Type"}})
+        for name, k in done.items():
+            if not k and len(P) < 2:
+                self.add("error", "crack", f"初始裂纹 {name} 没有切断任何连接：它不在物体里，或者太短")
 
     def large(self) -> None:
         """Material laws that cannot follow the deformation the loads ask for, and the needs of those that can."""
@@ -306,6 +365,8 @@ class Audit:
         if self.X is None or fine:
             return
         sets, tf = self._sets(), self.num(self.sec("Solver"), "Final Time")
+        best = len(blocks) == 1                                     # the accurate form must be shared by all bodies; alone, it is free to use
+        form = "Bond Associated Correspondence" if best else "Correspondence"
         for b, bk in blocks.items():
             n, q = bk.get("Material"), self.blk == b
             if model.get(n) not in ("Elastic", "Elastic Plastic") or bk.get("Damage Model") or not q.any():
@@ -322,8 +383,8 @@ class Audit:
             flow = rho * v ** 2 / (2 * Y) if Y and rho and "Plastic" in model[n] else 0.0
             if max(strain, flow) > LARGE_STRAIN / (1 if strain > flow else 4):
                 self.add("warning", "large", f"材料 {n} 预计会变形约 {100 * max(strain, flow):.0f}%，而 {model[n]} 模型只适合小变形：体积会明显算错",
-                         {"kind": "physics", "id": f"large_{n}", "what": f"把 {n} 改成适合大变形的 {model[n]} Correspondence", "path": ["Materials", n],
-                          "value": {**mats[n], "Material Model": f"{model[n]} Correspondence", "Hourglass Coefficient": .1}})
+                         {"kind": "physics", "id": f"large_{n}", "what": f"把 {n} 改成适合大变形的 {model[n]} {form}" + ("，约慢 8 倍" if best else ""), "path": ["Materials", n], "merge": True,
+                          "value": {"Material Model": f"{model[n]} {form}", **({} if best else {"Hourglass Coefficient": .1})}})
 
     def _speed(self) -> float:
         v = [0.0]
@@ -417,11 +478,13 @@ class Audit:
             if KG and rho and d and ix.sum() > 1 and m.get("Material Model", "").startswith(("Elastic", "Pressure")):
                 P = bonds.pairs_within(self.X[ix], d)
                 if len(P):
-                    dts.append((bonds.critical_dt(self.X[ix], P, self.V[ix], rho, *KG)["dt_crit"],
+                    far = "Correspondence" in m["Material Model"] and (self.num(m, "Yield Stress") or self.info["materials"][bk["Material"]]["E"] < 1e9)
+                    big = LARGE_STEP if far else 1.0           # soft or yielding; a stiff partner in the same form hardly deforms
+                    dts.append((big * bonds.critical_dt(self.X[ix], P, self.V[ix], rho, *KG)["dt_crit"],
                                 bonds.peridigm_style_dt(self.X[ix], P, self.V[ix], rho, KG[0], d)))
         if not dts:
             return
-        crit, est = min(x[0] for x in dts), min(x[1] for x in dts)
+        crit, est = float(min(x[0] for x in dts)), float(min(x[1] for x in dts))
         fixed, sf = self.num(ver, "Fixed dt"), self.num(ver, "Safety Factor") or 1.0
         dt = fixed or sf * est
         self.dt_est = dt
@@ -456,15 +519,33 @@ class Audit:
         return {"file": str(self.path), "ok": c["error"] == 0, "counts": c, "findings": self.findings, "info": self.info}
 
 
+_SIGN = {ast.USub: operator.neg, ast.UAdd: operator.pos}
+_OPS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, ast.Div: operator.truediv, ast.Pow: operator.pow,
+        ast.Lt: operator.lt, ast.Gt: operator.gt, ast.LtE: operator.le, ast.GtE: operator.ge}
+
+
 def at_time(value, t: float) -> float | None:
     """A boundary value at time t if it depends on t alone, else None."""
     e = str(value).strip().rstrip(";")
-    e = re.sub(r"^value\s*=", "", e).replace("^", "**")
-    if not re.fullmatch(r"(?:\d+\.?\d*(?:[eE][+-]?\d+)?|\.\d+|t|[-+*/()<>\s])+", e) or len(e) > 300 or re.search(r"\*\*\s*[\d(]*\d{3}", e):
+    e = re.sub(r"^value\s*=", "", e).replace("^", "**").strip()
+    if len(e) > 300:
         return None
+
+    def ev(n) -> float:                                             # floats only: a huge power overflows at once
+        if isinstance(n, ast.Constant) and type(n.value) in (int, float):
+            return float(n.value)
+        if isinstance(n, ast.Name) and n.id == "t":
+            return float(t)
+        if isinstance(n, ast.UnaryOp) and type(n.op) in _SIGN:
+            return _SIGN[type(n.op)](ev(n.operand))
+        if isinstance(n, ast.BinOp) and type(n.op) in _OPS:
+            return _OPS[type(n.op)](ev(n.left), ev(n.right))
+        if isinstance(n, ast.Compare) and len(n.ops) == 1 and type(n.ops[0]) in _OPS:
+            return float(_OPS[type(n.ops[0])](ev(n.left), ev(n.comparators[0])))
+        raise ValueError(e)
     try:
-        x = float(eval(e, {"__builtins__": {}}, {"t": t}))
-    except Exception:
+        x = float(ev(ast.parse(e, mode="eval").body))
+    except (SyntaxError, ValueError, TypeError, ArithmeticError, RecursionError, MemoryError):
         return None
     return x if math.isfinite(x) else None
 
@@ -487,17 +568,18 @@ def _put(d: dict, path: list, value) -> None:
 def _files(path: Path, d: dict) -> list[str]:
     names = [str(d.get("Discretization", {}).get("Input Mesh File", ""))]
     names += [str(v) for v in d.get("Boundary Conditions", {}).values() if not isinstance(v, dict) and not re.fullmatch(r"[\d\s,]+", str(v))]
-    return [n for n in dict.fromkeys(names) if n and (path.parent / n).is_file()]
+    return [n for n in dict.fromkeys(names) if n and dk.beside(path.parent, n).is_file()]
 
 
 def repair(path: str | Path, out: str | Path, accept: tuple = ()) -> dict:
     """Copy the deck and its files to `out`, apply every `form` fix and the `physics` fixes named in `accept`, audit
     again (a fix can reveal the next problem). The original is never changed."""
     path, out = Path(path), Path(out)
+    d = dk.load(path)
+    files = _files(path, d)                                         # refuses names outside the folder before anything is written
     out.mkdir(parents=True, exist_ok=True)
     new, applied = out / "input.yaml", []
-    d = dk.load(path)
-    for n in _files(path, d):
+    for n in files:
         (out / n).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(path.parent / n, out / n)
     dk.save(d, new)
@@ -512,15 +594,18 @@ def repair(path: str | Path, out: str | Path, accept: tuple = ()) -> dict:
             x = f["fix"]
             if x.get("id") == "volume":
                 a = Audit(new).run()
-                raw = np.loadtxt(out / d["Discretization"]["Input Mesh File"], ndmin=2)
+                raw = np.loadtxt(dk.beside(out, d["Discretization"]["Input Mesh File"]), ndmin=2)
                 raw[:, 4] = a.h ** 3
-                np.savetxt(out / d["Discretization"]["Input Mesh File"], raw, fmt=["%.17g"] * 3 + ["%d", "%.17g"])
+                np.savetxt(dk.beside(out, d["Discretization"]["Input Mesh File"]), raw, fmt=["%.17g"] * 3 + ["%d", "%.17g"])
             elif "rename" in x:
                 bcs = d["Boundary Conditions"]
                 d["Boundary Conditions"] = {x["to"] if k == x["rename"] else k: v for k, v in bcs.items()}
                 for v in d["Boundary Conditions"].values():
                     if isinstance(v, dict) and v.get("Node Set") == x["rename"]:
                         v["Node Set"] = x["to"]
+            elif x.get("merge"):                                    # only these keys: other fixes to the same section stay
+                for k, v in x["value"].items():
+                    _put(d, [*x["path"], k], v)
             else:
                 _put(d, x["path"], x["value"])
             applied.append({"text": f["text"], "kind": x["kind"]})
@@ -530,6 +615,15 @@ def repair(path: str | Path, out: str | Path, accept: tuple = ()) -> dict:
 
 # ---------------------------------------------------------------- run and explain
 
+def ranks(wanted: int) -> int:
+    """MPI ranks for this moment. Peridigm's ranks wait for each other all the time: four on a full machine are slower than
+    one. PERI_RANKS fixes the number."""
+    if os.environ.get("PERI_RANKS"):
+        return max(1, int(os.environ["PERI_RANKS"]))
+    free = (os.cpu_count() or 1) - os.getloadavg()[0]
+    return max(1, min(wanted, config.MAX_NP, int(free)))
+
+
 def solve(deck: str | Path, run_dir: str | Path, np_ranks: int = 1, timeout_s: float = 3600) -> dict:
     """Run a deck that passed the audit. Same solver environment, log classes and merge as the case executor."""
     deck, run_dir = Path(deck), Path(run_dir)
@@ -537,18 +631,19 @@ def solve(deck: str | Path, run_dir: str | Path, np_ranks: int = 1, timeout_s: f
     if not rep["ok"]:
         raise PeriError("CHECK_FAILED:deck", "the deck still has errors", findings=[f for f in rep["findings"] if f["level"] == "error"])
     d = dk.load(deck)
+    files = _files(deck, d)
     run_dir.mkdir(parents=True, exist_ok=False)
-    for n in _files(deck, d):
+    for n in files:
         (run_dir / n).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(deck.parent / n, run_dir / n)
     key = next(k for k in d if k.startswith("Output"))
     d[key]["Output Filename"] = "out"
     dk.save(d, run_dir / "input.yaml")
-    n = 1 if d["Discretization"]["Type"] == "Exodus" or rep["info"].get("n_points", 0) < 1000 else max(1, min(np_ranks, config.MAX_NP))
+    n = 1 if d["Discretization"]["Type"] == "Exodus" or rep["info"].get("n_points", 0) < 1000 else ranks(np_ranks)
     cmd = [*(["mpirun", "-np", str(n), "--oversubscribe", "-x", "OPENBLAS_NUM_THREADS"] if n > 1 else []), str(config.PERIDIGM_BIN), "input.yaml"]
     t0 = time.monotonic()
     with open(run_dir / "run.log", "w") as log:
-        rc = executor._tool(cmd, run_dir, log, timeout_s)
+        rc, execution_input = executor.solve_tool(cmd, run_dir, log, timeout_s)
     text = (run_dir / "run.log").read_text(errors="replace")
     err = executor.classify(text, rc, timed_out=rc is None)
     if err is None and n > 1:
@@ -558,7 +653,7 @@ def solve(deck: str | Path, run_dir: str | Path, np_ranks: int = 1, timeout_s: f
         for p in parts:
             p.unlink()
     rec = {"state": "failed" if err or not (run_dir / "out.e").exists() else "solver_completed", "error": err, "np": n, "returncode": rc,
-           "wall_s": round(time.monotonic() - t0, 1), "solver": executor.parse_log(text), "audit": rep}
+           "wall_s": round(time.monotonic() - t0, 1), "solver": executor.parse_log(text), "execution_input": execution_input, "audit": rep}
     (run_dir / "run.json").write_text(json.dumps(rec, indent=1, ensure_ascii=False) + "\n")
     return rec
 
@@ -579,14 +674,15 @@ def volume_change(X: np.ndarray, u: np.ndarray, ok: np.ndarray, r: float) -> np.
 def examine(run_dir: str | Path, png: Path | None = None) -> dict:
     """What happened, for any deck: motion, damage, pieces, energy, plus the checks that apply to every run."""
     from netCDF4 import Dataset
-    from .exodus import coords, element_all, nodal_vector_all, _names
+    from .exodus import coords, element_by_point, nodal_vector_all, _names
+    from . import selfcheck
     run = Path(run_dir)
     rec, d = json.loads((run / "run.json").read_text()), dk.load(run / "input.yaml")
     with Dataset(str(run / "out.e")) as ds:
         t, X, nv = ds.variables["time_whole"][:].data, coords(ds), _names(ds, "name_nod_var")
         U = nodal_vector_all(ds, "Displacement") if "DisplacementX" in nv else None
         W = nodal_vector_all(ds, "Velocity") if "VelocityX" in nv else None
-        D = element_all(ds, "Damage")
+        D, nn = element_by_point(ds, "Damage", len(X)), element_by_point(ds, "Number_Of_Neighbors", len(X))
     a = Audit(run / "input.yaml").run()
     f: dict = {"t_end": float(t[-1]), "outputs": len(t)}
     bad = []
@@ -607,8 +703,6 @@ def examine(run_dir: str | Path, png: Path | None = None) -> dict:
         if f["max_displacement"] > 50 * L:
             bad.append("有的点飞出了物体尺寸的几十倍，多半不稳定")
         if D is not None:
-            if D.shape[1] < len(X):
-                D = np.pad(D, ((0, 0), (0, len(X) - D.shape[1])))
             f.update(damage_max=float(D[-1].max()), cracked_fraction=float((D[-1] >= profile.DAMAGE_CRACK_THRESHOLD).mean()))
             k = np.nonzero(D.max(1) > 0)[0]
             f["first_damage_time"] = float(t[k[0]]) if len(k) else None
@@ -638,6 +732,9 @@ def examine(run_dir: str | Path, png: Path | None = None) -> dict:
             loads = {b.get("Type") for b in d.get("Boundary Conditions", {}).values() if isinstance(b, dict) and str(b.get("Value")).strip() not in ("0", "0.0")}
             if loads == {"Initial Velocity"} and E.max() > 1.02 * E[0] > 0:
                 bad.append(f"没有外力做功，总动能却涨到开始时的 {E.max() / E[0]:.2f} 倍：接触或时间步有问题")
+    if not bad:                                                     # diverged or scattered: the other checks would say nothing new
+        f["checks"] = selfcheck.run(a, rec, t, X, U, D, None if nn is None else nn[0], at_time)
+        bad += [c["text"] for c in f["checks"] if c["status"] == "FAIL"]
     f["problems"] = bad
     if png is not None and U is not None:
         f["picture"] = str(_picture(X, U, D, t, a, png))
@@ -689,6 +786,9 @@ def _text(f: dict, rec: dict) -> str:
         L.append(f"- 最大位移 {f['max_displacement']:.3g} 米。")
         for n, r in (f.get("bodies") or {"整体": f["size_ratio"]}).items():
             L.append(f"- {n}：x、y、z 三个方向的尺寸变为原来的 {'、'.join(f'{x:.3g}' for x in r)} 倍。" if max(abs(x - 1) for x in r) > .005 else f"- {n}：尺寸基本没变。")
+    skip = [c["text"] for c in f.get("checks", []) if c["status"] == "UNKNOWN"]
+    if skip:
+        L += ["", "**没有检查的：** " + "；".join(dict.fromkeys(skip))]
     w = [x["text"] for x in rec["audit"]["findings"] if x["level"] == "warning"]
     if w:
         L += ["", "**要留意：**"] + [f"- {x}" for x in w]

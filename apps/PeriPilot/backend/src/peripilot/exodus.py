@@ -144,6 +144,23 @@ def element_all(ds: Dataset, name: str) -> np.ndarray | None:
     return np.concatenate(parts, axis=1)
 
 
+def element_by_point(ds: Dataset, name: str, n: int) -> np.ndarray | None:
+    """(time, point) array of one element variable of a point cloud, zero where it was not written; None if nowhere.
+
+    Peridigm leaves a variable out of the blocks that do not have it (Damage of a body that cannot break), and elements
+    are numbered block by block. The connectivity says which point an element is."""
+    names, out = _names(ds, "name_elem_var"), None
+    if name not in names:
+        return None
+    for b in range(len(_names(ds, "eb_names"))):
+        v = f"vals_elem_var{names.index(name) + 1}eb{b + 1}"
+        if v in ds.variables:
+            x = ds.variables[v][:].data
+            out = np.zeros((len(x), n)) if out is None else out
+            out[:, ds.variables[f"connect{b + 1}"][:, 0] - 1] = x
+    return out
+
+
 def all_value_arrays(ds: Dataset):
     for v in ds.variables:
         if v.startswith(("vals_nod_var", "vals_elem_var", "vals_glo_var")):

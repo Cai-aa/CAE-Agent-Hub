@@ -22,3 +22,8 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 peripilot = ["render_exodus.py", "schema/*.json", "local-env.sh"]
+
+[tool.pytest.ini_options]
+# Solver outputs of passed tests are deleted at once: a full run leaves about 2 GB, and pytest keeps three runs otherwise.
+tmp_path_retention_policy = "failed"
+tmp_path_retention_count = 1

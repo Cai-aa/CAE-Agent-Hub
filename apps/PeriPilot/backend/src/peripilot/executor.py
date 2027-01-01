@@ -78,7 +78,8 @@ DECOMPOSITION_ABORT = r"PDNEIGH.*NeighborhoodList|UTILITIES.*constructFrameSet"
 
 E_PATTERNS = [   # first match wins; order = most specific first
     ("E4", r"std::bad_alloc|out of memory|Cannot allocate memory|Killed|exited on signal 9|TIMEOUT"),
-    ("E3", r"\b(nan|NaN|inf)\b.*(displacement|force|time step)|NaN detected|diverg"),
+    ("E3", r"\b(nan|NaN|inf)\b.*(displacement|force|time step)|NaN detected|diverg|"
+           r"failed to (?:compute rotation tensor|invert deformation gradient|compute shape tensor)"),
     ("E2", r"Parser failure|does not exist\s*$|in the parameter \(sub\)list|Unrecognized|Throw test that evaluated|"
            r"Teuchos::Exceptions|InvalidParameter|yaml-cpp|ParserException|Error reading"),
     ("E1", r"command not found|No such file or directory|error while loading shared libraries|not enough slots|"
@@ -177,15 +178,50 @@ def _wait(run_dir: Path, poll: float = 0.5) -> dict:
         time.sleep(poll)
 
 
+DEAD = re.compile(rb"\*\*\*\* Error|Throw test that evaluated|terminate called|Terminate test that evaluated")
+DEAD_GRACE_S = 60.0             # a rank that threw is given this long to bring the others down
+
+
 def _tool(args: list[str], cwd: Path, log, timeout_s: float) -> int | None:
+    """Exit code, or None after a timeout. If one MPI rank throws, the others can wait for it for ever: such a run is
+    stopped DEAD_GRACE_S after the error appears in the log. Only what this call adds to the log counts."""
+    log.flush()
+    start = Path(log.name).stat().st_size
     p = subprocess.Popen([str(config.SOURCE_ENV), *args], cwd=cwd, stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
                          env={**os.environ, **RUN_ENV})
-    try:
-        return p.wait(timeout=timeout_s)
-    except subprocess.TimeoutExpired:
-        os.killpg(p.pid, signal.SIGKILL)
-        p.wait()
-        return None
+    end, seen, path = time.monotonic() + timeout_s, None, Path(log.name)
+    while True:
+        try:
+            return p.wait(timeout=max(.001, min(5.0, end - time.monotonic())))
+        except subprocess.TimeoutExpired:
+            pass
+        now = time.monotonic()
+        if seen is None:
+            with open(path, "rb") as f:
+                f.seek(max(start, path.stat().st_size - 200_000))
+                seen = now if DEAD.search(f.read()) else None
+        if now >= end or (seen is not None and now - seen > DEAD_GRACE_S):
+            os.killpg(p.pid, signal.SIGKILL)
+            code = p.wait()
+            return None if now >= end else code
+
+
+def solve_tool(cmd: list[str], run_dir: Path, log, timeout_s: float) -> tuple[int | None, dict]:
+    """Run the solver on INPUT, the last word of `cmd`. Some system Trilinos builds have XML but no YAML reader: retry only
+    this precise capability failure, using a typed, lossless serialization. Returns the exit code and the input used."""
+    t0, used = time.monotonic(), {"file": INPUT, "sha256": sha256_file(run_dir / INPUT)}
+    log.write(f"### {' '.join(cmd)}\n")
+    log.flush()
+    rc = _tool(cmd, run_dir, log, timeout_s)
+    if rc and "Error, YAML reader not available." in (run_dir / "run.log").read_text(errors="replace"):
+        from . import xml_input
+        xml_input.convert(run_dir / INPUT, run_dir / "input.xml")
+        used = {"file": "input.xml", "sha256": sha256_file(run_dir / "input.xml"), "adapter_sha256": sha256_file(Path(xml_input.__file__))}
+        cmd = [*cmd[:-1], "input.xml"]
+        log.write(f"\n### YAML unavailable; typed XML adapter: {' '.join(cmd)}\n")
+        log.flush()
+        rc = _tool(cmd, run_dir, log, max(0.001, timeout_s - (time.monotonic() - t0)))
+    return rc, used
 
 
 def _worker(run_dir: Path) -> None:
@@ -194,25 +230,10 @@ def _worker(run_dir: Path) -> None:
     for old in run_dir.glob(f"{OUTPUT}*"):
         old.unlink()
     t0 = time.monotonic()
-    execution_input = {"file": INPUT, "sha256": sha256_file(run_dir / INPUT)}
     merge_record = None
     with open(run_dir / "run.log", "w") as log:
         mpi = ["mpirun", "-np", str(np_), "--oversubscribe", *[a for k in RUN_ENV for a in ("-x", k)]] if np_ > 1 else []
-        cmd = [*mpi, rec["exe"], INPUT]
-        log.write(f"### {' '.join(cmd)}\n")
-        log.flush()
-        rc = _tool(cmd, run_dir, log, rec["timeout_s"])
-        # Some system Trilinos builds have XML but no YAML reader. Retry only
-        # this precise capability failure, using a typed, lossless serialization.
-        if rc and "Error, YAML reader not available." in (run_dir / "run.log").read_text(errors="replace"):
-            from . import xml_input
-            xml_input.convert(run_dir / INPUT, run_dir / "input.xml")
-            execution_input = {"file": "input.xml", "sha256": sha256_file(run_dir / "input.xml"),
-                               "adapter_sha256": sha256_file(Path(xml_input.__file__))}
-            cmd[-1] = "input.xml"
-            log.write(f"\n### YAML unavailable; typed XML adapter: {' '.join(cmd)}\n")
-            log.flush()
-            rc = _tool(cmd, run_dir, log, max(0.001, rec["timeout_s"] - (time.monotonic() - t0)))
+        rc, execution_input = solve_tool([*mpi, rec["exe"], INPUT], run_dir, log, rec["timeout_s"])
         if rc == 0 and np_ > 1:
             # Probe in the same source environment as the solver, not the parent PATH.
             probe = subprocess.run([str(config.SOURCE_ENV), "sh", "-c", "command -v epu"],

@@ -14,6 +14,7 @@ import os
 import re
 import shutil
 import sys
+import time
 from pathlib import Path
 
 from . import card, casespec as cs, checker, diagnose, clarify, compiler, config, evidence, executor, kb, profile, repair, verifier
@@ -198,6 +199,7 @@ def cmd_card_run(a):
     if card.load(_card_dir(), a.spec)["status"] != "confirmed":
         raise PeriError("SPEC_NOT_FROZEN", "the user has not confirmed this card")
     main = _run_case(a.spec, a.timeout)
+    _card_contract(a.spec, main["run_id"])
     if cs.load(WS.spec(a.spec))["profile"] != profile.IMPACT_NAME:
         return {"run_id": main["run_id"], "wall_s": main["wall_s"], **cmd_card_explain(argparse.Namespace(run=main["run_id"]))}
     worst = _run_case(a.spec + card.BOUND, a.timeout)
@@ -208,22 +210,54 @@ def cmd_card_run(a):
             **out, "picture": _rel(Path(out["picture"]))}
 
 
+def _card_contract(spec_id: str, run_id: str) -> dict:
+    """The contract of a card's run, read back from the files the solver used, in the form every entry shares."""
+    from . import contract
+    run, s, c = WS.run(run_id), cs.load(WS.spec(spec_id)), card.load(_card_dir(), spec_id)
+    if (run / contract.FILE).exists():
+        return contract.load(run)
+    r = contract.read(run / "input.yaml")
+    body = next(i for i, b in enumerate(r["physics"]["bodies"]) if b["breaks_at"])
+    src = [{"what": p, "value": x["value"], "source": x["source"], **({"quote": x["quote"]} if x.get("quote") else {})}
+           for p, x in cs._leaves(s) if p.startswith("protected.") and x["status"] != "unknown"]
+    k = contract.make(run / "input.yaml", "card", {"id": card.QUESTION, "body": body, "source": "recommended"}, src, c["request"])
+    contract.save(contract.freeze(k, c["confirmed_with"]), run)
+    return k
+
+
 def cmd_card_trust(a):
     """Adaptive verification of a finished card: run diagnostics that change one thing each until the conclusion is
     contradicted, confirmed, or the budget is spent."""
     from . import explain
-    s = cs.load(WS.spec(a.spec))
+    s, _last = cs.load(WS.spec(a.spec)), {}
+    settings = lambda x: {k: v["value"] for k, v in cs._leaves(x)}
 
     def facts(spec: dict) -> dict:
         p = WS.spec(spec["spec_id"])
+        if p.exists() and settings(cs.load(p)) != settings(spec):                # a check of that name with other settings
+            p.rename(p.with_name(f"{p.stem}@before-{int(time.time())}.json"))
         if not p.exists():
             cs.save(spec, p)
             cs.save(spec, WS.archive(p, spec["revision"]))
-        run = WS.run(_run_case(spec["spec_id"], a.timeout)["run_id"])
+        _last[spec["spec_id"]] = rid = _run_case(spec["spec_id"], a.timeout)["run_id"]
+        run = WS.run(rid)
         return (explain.impact_facts if spec["profile"] == profile.IMPACT_NAME else explain.facts)(run, spec)
 
-    f = facts(s)
-    r = diagnose.verify(s, f, facts, a.budget, lambda m: print(m, file=sys.stderr, flush=True))
+    tell = lambda m: print(m, file=sys.stderr, flush=True)
+    s, f = diagnose.solve(s, facts, tell)
+
+    def minutes(child: dict, parent: dict) -> float | None:
+        """Expected time, from the parent's run and the ratio of the work. None if this case is finished already."""
+        p = WS.spec(child["spec_id"])
+        if p.exists():
+            snap = compiler.compile_case(child, WS.snap_root(None))
+            if any(json.loads(q.read_text()).get("state") not in ("submitted", "running", "failed") and q.parent.joinpath("out.e").exists()
+                   and json.loads((q.parent / "manifest.json").read_text()).get("input_hash") == json.loads((snap / "manifest.json").read_text())["input_hash"]
+                   for q in WS.root.glob("runs/*/run.json")):
+                return None
+        wall = json.loads((WS.run(_last[parent["spec_id"]]) / "run.json").read_text()).get("wall_s") or 0
+        return wall * diagnose.work(child) / diagnose.work(parent) / 60
+    r = diagnose.verify(s, f, facts, a.budget, tell, minutes, a.max_minutes)
     (WS.root / "out" / f"{a.spec}.trust.json").write_text(json.dumps(r, indent=1) + "\n")
     return {"spec_id": a.spec, "confidence": r["verdict"], "text": diagnose.text(diagnose.quantity(f), r), **r}
 
@@ -239,9 +273,8 @@ def _deck(name: str) -> Path:
 def cmd_deck_audit(a):
     """Read a complete Peridigm input someone else wrote and say what is wrong with it. The file is not changed."""
     from . import intake
-    p = Path(a.path).expanduser()
-    if not p.is_file():
-        p = _deck(a.path) / "input.yaml"
+    named = _deck(a.path) / "input.yaml" if re.fullmatch(r"[A-Za-z0-9_-]+", a.path) else None
+    p = named if named and named.is_file() else WS.file(a.path)
     if not p.is_file():
         raise PeriError("USAGE", f"no input file {a.path!r}")
     rep = intake.audit(p)
@@ -250,7 +283,7 @@ def cmd_deck_audit(a):
 
 def cmd_deck_repair(a):
     from . import intake
-    p, out = Path(a.path).expanduser(), _deck(a.name)
+    p, out = WS.file(a.path), _deck(a.name)
     if not p.is_file():
         raise PeriError("USAGE", f"no input file {a.path!r}")
     if out.exists():
@@ -259,11 +292,64 @@ def cmd_deck_repair(a):
     return {"deck": a.name, "applied": r["applied"], "ok": r["audit"]["ok"], "text": intake.text(r["audit"]), "findings": r["audit"]["findings"]}
 
 
+def _scene(arg: str) -> dict:
+    """A scene as JSON text or as the path of a JSON file."""
+    if arg.lstrip().startswith("{"):
+        return json.loads(arg)
+    p = WS.file(arg)
+    if not p.is_file():
+        raise PeriError("USAGE", f"no scene file {arg!r}")
+    return json.loads(p.read_text())
+
+
+def cmd_ask_new(a):
+    """The one way in: a sentence, a scene written from a description, or a user's own input file."""
+    from . import ask, scene
+    root = _deck(a.name).parent
+    root.mkdir(parents=True, exist_ok=True)
+    if a.deck:
+        p = WS.file(a.deck)
+        if not p.is_file():
+            raise PeriError("USAGE", f"no input file {a.deck!r}")
+        return ask.own_file(root, a.name, p, tuple(a.accept or ()), a.text or "", a.question, a.body, a.quote or "")
+    if not a.text:
+        raise PeriError("USAGE", "--text must carry the user's own words")
+    if a.scene:
+        s = _scene(a.scene)
+        return scene.new(root, a.name, a.text, s) | {"deck": a.name}
+    return ask.sentence(root, _card_dir(), a.name, a.text, _said(a), a.family)
+
+
+def cmd_ask_edit(a):
+    from . import ask
+    return ask.change(_deck(a.name).parent, _card_dir(), a.name, a.change, _said(a))
+
+
+def cmd_ask_confirm(a):
+    from . import ask
+    return ask.confirm(_deck(a.name).parent, a.name, a.token, a.quote)
+
+
+def cmd_ask_run(a):
+    from . import ask
+    return ask.run(_deck(a.name).parent, a.name, a.budget, a.max_minutes, a.np, a.timeout, lambda m: print(m, file=sys.stderr, flush=True),
+                   a.order, not a.no_mend, not a.no_trust, a.core_minutes)
+
+
+def cmd_ask_object(a):
+    from . import ask
+    return ask.dissent(_deck(a.name).parent, a.name, a.verdict, a.reason, json.loads(a.value) if a.value else None)
+
+
+def cmd_ask_result(a):
+    from . import ask
+    return ask.result(_deck(a.name).parent, a.name)
+
+
 def cmd_scene_new(a):
     """A paragraph, read by the agent into a scene, becomes a deck and a card for the user."""
     from . import scene
-    p = Path(a.scene).expanduser()
-    s = json.loads(p.read_text() if not a.scene.lstrip().startswith("{") and p.is_file() else a.scene)
+    s = _scene(a.scene)
     _deck(a.name).parent.mkdir(parents=True, exist_ok=True)
     return scene.new(_deck(a.name).parent, a.name, a.text, s)
 
@@ -273,24 +359,63 @@ def cmd_scene_confirm(a):
     return scene.confirm(_deck(a.name).parent, a.name, a.token, a.quote)
 
 
-def cmd_deck_run(a):
-    from . import intake
-    d = _deck(a.name)
+def _deck_ready(name: str) -> Path:
+    d = _deck(name)
     sc = d / "scene.json"
     if sc.exists() and json.loads(sc.read_text())["status"] != "confirmed":
         raise PeriError("SPEC_NOT_FROZEN", "the user has not confirmed this scene")
     if not (d / "input.yaml").is_file():
-        raise PeriError("USAGE", f"no deck {a.name}; make it with deck repair")
-    run = d / "run"
-    if run.exists():
-        shutil.rmtree(run)
-    rec = intake.solve(d / "input.yaml", run, a.np, a.timeout)
+        raise PeriError("USAGE", f"no deck {name}; make it with deck repair")
+    return d
+
+
+def cmd_deck_ask(a):
+    """What the user wants to know about their own deck, and what the files say will be computed. Needs `deck confirm`."""
+    from . import decks
+    d = _deck_ready(a.name)
+    if (d / "scene.json").exists():
+        raise PeriError("USAGE", "a described scene already carries its question")
+    c = decks.ask(d, a.text or "", a.question, a.body, a.quote or "")
+    return {"token": c["hash"][:12], "question": c["question"], "bodies": c["names"], "text": decks.describe(c)}
+
+
+def cmd_deck_confirm(a):
+    from . import contract
+    d = _deck_ready(a.name)
+    c = contract.load(d)
+    if a.token != c["hash"][:12]:
+        raise PeriError("SPEC_CONFIRM_MISMATCH", "the set-up changed since it was shown; show it again")
+    contract.save(contract.freeze(c, a.quote), d)
+    contract.verify_frozen(d, d / "input.yaml")
+    return {"deck": a.name, "confirmed": True}
+
+
+def cmd_deck_run(a):
+    """Run a deck. Every distinct input keeps its own folder; the same input is not computed twice."""
+    from . import contract, decks, intake, questions
+    d = _deck_ready(a.name)
+    run, rec = decks.run(d, a.np, a.timeout)
     if rec["state"] == "failed":
         cls = (rec["error"] or {}).get("class", "UNCLASSIFIED")
         raise PeriError(f"RUN_FAILED:{cls}", "solver run failed", error=rec["error"])
     f = intake.examine(run, run / "result.png")
-    return {"deck": a.name, "wall_s": rec["wall_s"], "problems": f["problems"], "text": f["text"],
+    out, text = {}, f["text"]
+    if (d / contract.FILE).is_file():
+        c = contract.load(d)
+        out["answer"] = questions.answer(run, c)
+        if not f["problems"]:
+            text = f"**{c['names'][c['question']['body']]}：{decks._say(c, out['answer']['value'])}。**（还没检查能不能信）\n\n" + text
+    return {"deck": a.name, "run": run.name, "wall_s": rec["wall_s"], "reused": rec.get("reused", False), "problems": f["problems"], "text": text, **out,
             "picture": _rel(Path(f["picture"])) if "picture" in f else None, "facts": {k: v for k, v in f.items() if k not in ("text", "picture")}}
+
+
+def cmd_deck_trust(a):
+    """Does the answer of a confirmed deck or scene hold? Diagnostics change one thing each."""
+    from . import decks, scene
+    d = _deck_ready(a.name)
+    sc = json.loads((d / "scene.json").read_text())["scene"] if (d / "scene.json").exists() else None
+    return decks.verify(d, a.budget, a.max_minutes, a.np, a.timeout, (lambda c: scene.rebuild(sc, c)) if sc else None,
+                        lambda m: print(m, file=sys.stderr, flush=True)) | {"deck": a.name}
 
 
 def _run_case(spec_id: str, timeout: float) -> dict:
@@ -540,6 +665,15 @@ def build_parser() -> argparse.ArgumentParser:
     COMMANDS.clear()
     A = lambda *a, **k: (a, k)
     add("env", "inspect", cmd_env_inspect)
+    add("ask", "new", cmd_ask_new, A("name"), A("--text"), A("--said"), A("--family"), A("--scene"), A("--deck"), A("--accept", action="append"),
+        A("--question"), A("--body"), A("--quote"))
+    add("ask", "edit", cmd_ask_edit, A("name"), A("change"), A("--said"))
+    add("ask", "confirm", cmd_ask_confirm, A("name"), A("token"), A("--quote", required=True))
+    add("ask", "run", cmd_ask_run, A("name"), A("--budget", type=int, default=18), A("--max-minutes", type=float, default=60.0),
+        A("--np", type=int, default=4), A("--timeout", type=float, default=20000), A("--order", default="chance"), A("--no-mend", action="store_true"),
+        A("--no-trust", action="store_true"), A("--core-minutes", type=float))
+    add("ask", "result", cmd_ask_result, A("name"))
+    add("ask", "object", cmd_ask_object, A("name"), A("verdict"), A("--reason", required=True), A("--value"))
     add("spec", "new", cmd_spec_new, A("spec"), A("--id"))
     add("spec", "set", cmd_spec_set, A("spec"), A("path"), A("value", nargs="?"), A("--source", required=True),
         A("--status", default="confirmed"), A("--rule"), A("--unit"), A("--note"), A("--quote"), A("--rec"))
@@ -553,13 +687,17 @@ def build_parser() -> argparse.ArgumentParser:
     add("card", "edit", cmd_card_edit, A("spec"), A("change"), A("--said"))
     add("card", "confirm", cmd_card_confirm, A("spec"), A("token"), A("--quote", required=True))
     add("card", "run", cmd_card_run, A("spec"), A("--timeout", type=float, default=3600))
-    add("card", "trust", cmd_card_trust, A("spec"), A("--budget", type=int, default=5), A("--timeout", type=float, default=20000))
+    add("card", "trust", cmd_card_trust, A("spec"), A("--budget", type=int, default=18), A("--max-minutes", type=float, default=60.0), A("--timeout", type=float, default=20000))
     add("card", "explain", cmd_card_explain, A("run"))
     add("scene", "new", cmd_scene_new, A("name"), A("text"), A("scene"))
     add("scene", "confirm", cmd_scene_confirm, A("name"), A("token"), A("--quote", required=True))
     add("deck", "audit", cmd_deck_audit, A("path"))
     add("deck", "repair", cmd_deck_repair, A("path"), A("name"), A("--accept", action="append"))
     add("deck", "run", cmd_deck_run, A("name"), A("--np", type=int, default=4), A("--timeout", type=float, default=3600))
+    add("deck", "ask", cmd_deck_ask, A("name"), A("--question"), A("--body"), A("--text"), A("--quote"))
+    add("deck", "confirm", cmd_deck_confirm, A("name"), A("token"), A("--quote", required=True))
+    add("deck", "trust", cmd_deck_trust, A("name"), A("--budget", type=int, default=18), A("--max-minutes", type=float, default=60.0),
+        A("--np", type=int, default=4), A("--timeout", type=float, default=20000))
     add("case", "compile", cmd_case_compile, A("spec"), A("--root"))
     add("case", "check", cmd_case_check, A("spec"), A("snapshot", nargs="?"))
     add("run", "submit", cmd_run_submit, A("snapshot"), A("--store"), A("--checks"),

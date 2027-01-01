@@ -21,8 +21,8 @@ OMIT = "__omit__"
 
 WS = os.environ.get("PERI_WS")
 app = MCPServer("peripilot", instructions=(
-    "PeriPilot kernel for Peridigm fracture simulations (profile P1). Read the workflow first with "
-    "peri_skill_show(name='peridigm-fracture') and its stage files; there is no shell or file tool. "
+    "PeriPilot for Peridigm simulations: fracture, impact, large deformation. Read the workflow first with "
+    "peri_skill_show(name='peridigm-fracture'); every request goes peri_ask_new, _confirm, _run. There is no shell or file tool. "
     "Every tool returns {ok, code, data}; codes are closed (e.g. SPEC_PROVENANCE, CHECK_FAILED:R-TI-01, "
     "REPAIR_PROTECTED_DIFF). Names (spec id, snapshot, run id) are resolved inside the workspace."))
 
@@ -44,6 +44,66 @@ def _opt(flag: str, v) -> list:
 def peri_env_inspect() -> dict:
     """Frozen Peridigm build hash, MPI limits, and what profile P1 supports (constitutive, damage, geometry, load types, QoI)."""
     return _peri("env", "inspect")
+
+
+@app.tool()
+def peri_ask_new(name: str, text: str, said: dict[str, Any] | None = None, family: str | None = None, scene: dict[str, Any] | None = None,
+                 deck: str | None = None, accept: list[str] | None = None, question: str | None = None, body: str | None = None,
+                 quote: str | None = None) -> dict:
+    """Start here, for every request. Makes the set-up and shows it; nothing runs. `text` = the user's own words, verbatim.
+
+    One sentence about a cracked plate pulled apart, a ball hitting a plate, or a body dropped on the ground: give `family`
+    (edge_crack_tension, ball_on_plate, drop) and `said`, your extraction {item: {"value": SI value, "quote": user's words}}.
+    Items: material (soda_lime_glass, pmma, alumina), width, height, thickness, crack_length, pull_speed | striker_material
+    (steel, aluminium, stone, glass), ball_diameter, speed, drop_height | posture (corner, edge, flat).
+    Values are in metres and metres per second (4 cm is 0.04), materials by the names listed here ("glass" in the user's words is
+    soda_lime_glass); pull_speed is the speed at which the two ends part, both sides together. Leave out what the user did not say.
+    Anything else that can be described: give `scene`, written by you, format in peri_skill_show("peridigm-fracture", "scene.md").
+    A complete Peridigm input file of the user: give `deck`, its path inside the workspace. If the answer is status=needs_decision, each offer
+    changes the physics: ask the user and call again with accept=[id].
+    `question` (cracks, breaks, peak_force, first_damage, perforates, final_size) with `quote` only for a user's own file.
+    Show the returned `text` as it is and wait for the user."""
+    return _peri("ask", "new", name, "--text", text, *_opt("--said", None if said is None else json.dumps(said, ensure_ascii=False)),
+                 *_opt("--family", family), *_opt("--scene", None if scene is None else json.dumps(scene, ensure_ascii=False)),
+                 *_opt("--deck", deck), *[x for i in accept or [] for x in ("--accept", i)], *_opt("--question", question), *_opt("--body", body), *_opt("--quote", quote))
+
+
+@app.tool()
+def peri_ask_edit(name: str, change: str, said: dict[str, Any] | None = None) -> dict:
+    """Change only what the user names in a sentence request that is not confirmed yet; `change` = the user's words. For a
+    scene or a file call peri_ask_new again. Show the new `text` and wait."""
+    return _peri("ask", "edit", name, change, *_opt("--said", None if said is None else json.dumps(said, ensure_ascii=False)))
+
+
+@app.tool()
+def peri_ask_confirm(name: str, token: str, quote: str) -> dict:
+    """The user accepts what was shown: `quote` = their own words. From now on no input file may change."""
+    return _peri("ask", "confirm", name, token, "--quote", quote)
+
+
+@app.tool()
+def peri_ask_run(name: str, budget: int = 18, max_minutes: float = 60, timeout_s: float = 20000) -> dict:
+    """Compute the confirmed request, check the result, and find out whether the answer holds by changing one thing at a time
+    (at most `budget` extra runs, none expected to exceed `max_minutes`). Numerical settings are mended by itself, physics
+    never. Interrupted? Call it again; finished runs are kept. Returns answer, verdict (accepted, rejected, unresolved), cause
+    (wrong_run, open_condition, sensitive, not_checked, independent, failed_checks, run_failed), checks, cost and
+    calibration_band (the load factor that equals the other fracture calibration; a note, it does not affect the verdict). Show `text`; never
+    present a rejected or unresolved answer as firm. `accepted` does not mean that it agrees with an experiment."""
+    return _peri("ask", "run", name, "--budget", budget, "--max-minutes", max_minutes, "--timeout", timeout_s, timeout=timeout_s * (budget + 2))
+
+
+@app.tool()
+def peri_ask_result(name: str) -> dict:
+    """The stored result of a request, or how far it has come."""
+    return _peri("ask", "result", name)
+
+
+@app.tool()
+def peri_ask_object(name: str, verdict: str, reason: str, value: dict[str, Any] | None = None) -> dict:
+    """You disagree with the result: say so here instead of telling the user another verdict on your own. `verdict` (accepted,
+    rejected, unresolved) and, if it differs, `value` are yours; `reason` is what you base it on. The result keeps its verdict and
+    shows both. Show the returned `text` to the user."""
+    return _peri("ask", "object", name, verdict, "--reason", reason, *_opt("--value", None if value is None else json.dumps(value, ensure_ascii=False)))
 
 
 @app.tool()
@@ -83,12 +143,14 @@ def peri_card_run(spec_id: str, timeout_s: float = 3600) -> dict:
 
 
 @app.tool()
-def peri_card_trust(spec_id: str, budget: int = 5, timeout_s: float = 20000) -> dict:
+def peri_card_trust(spec_id: str, budget: int = 18, max_minutes: float = 60, timeout_s: float = 20000) -> dict:
     """Check whether the conclusion of a finished card holds: runs up to `budget` extra calculations, each changing one
     thing (time step, spacing at a fixed horizon; for impacts also calibration, a lattice nudge, a longer time), and
-    stops when the conclusion is contradicted (rejected), confirmed (accepted) or the budget is spent (unresolved).
-    Takes several times the original run. Show `text`; never report a rejected or unresolved conclusion as firm."""
-    return _peri("card", "trust", spec_id, "--budget", budget, "--timeout", timeout_s, timeout=timeout_s * (budget + 1))
+    stops when the conclusion is contradicted (rejected), confirmed (accepted) or the budget is spent (unresolved). A run that
+    was too short or too coarse (grid or time step) is replaced by the better one and checked again.
+    Takes several times the original run; a check expected to exceed `max_minutes` is not run and is listed.
+    Show `text`; never report a rejected or unresolved conclusion as firm."""
+    return _peri("card", "trust", spec_id, "--budget", budget, "--max-minutes", max_minutes, "--timeout", timeout_s, timeout=timeout_s * (budget + 1))
 
 
 @app.tool()
@@ -121,7 +183,9 @@ contain the numbers. Every other value is shown to the user as chosen for them, 
 
     You give no spacing, horizon, time step, contact or damage constants: they are computed. Leave out what the user did
     not say if it is optional; if you must choose a value, do not list it in `stated`, and it is shown as your choice.
-    Show the returned `text` unchanged and wait. After the user accepts: peri_scene_confirm, then peri_deck_run."""
+    Put "question": {"id", "body"} if the user says what they want to know (cracks | breaks | peak_force | first_damage |
+    perforates | final_size) and their words in stated["question.id"]; otherwise one is recommended and shown.
+    Show the returned `text` unchanged and wait. After the user accepts: peri_scene_confirm, peri_deck_run, peri_deck_trust."""
     return _peri("scene", "new", name, text, json.dumps(scene, ensure_ascii=False))
 
 
@@ -135,13 +199,13 @@ def peri_scene_confirm(name: str, token: str, quote: str) -> dict:
 def peri_deck_audit(path: str) -> dict:
     """Read a complete Peridigm input (YAML with its point and node-set files) written by the user or by you, and list
     what is wrong: form errors, bodies glued together, missing contact, unstable time step, horizon, damage constants.
-    Nothing is changed. Show `text`."""
+    Nothing is changed. The files must lie in the workspace. Show `text`."""
     return _peri("deck", "audit", path)
 
 
 @app.tool()
 def peri_deck_repair(path: str, name: str, accept: list[str] | None = None) -> dict:
-    """Copy an input into the workspace as `name` with every form fix applied. Fixes marked `physics` are applied only if
+    """Copy an input that lies in the workspace to a deck called `name` with every form fix applied. Fixes marked `physics` are applied only if
     their id is in `accept`; put an id there only after the user agreed to that change."""
     return _peri("deck", "repair", path, name, *[x for i in accept or [] for x in ("--accept", i)])
 
@@ -276,18 +340,51 @@ def peri_kb_search(query: str, k: int = 5) -> dict:
 
 
 @app.tool()
+def peri_deck_ask(name: str, question: str | None = None, body: str | None = None, text: str | None = None, quote: str | None = None) -> dict:
+    """For a user's own repaired deck: state what the user wants to know and read back what the files will compute.
+    question: cracks | breaks | peak_force | first_damage | perforates | final_size, about one `body` (a block name);
+    `quote` = the user's words for it. Without a question one is recommended from `text`. Show `text`, wait, then
+    peri_deck_confirm. Not needed for scenes."""
+    return _peri("deck", "ask", name, *_opt("--question", question), *_opt("--body", body), *_opt("--text", text), *_opt("--quote", quote))
+
+
+@app.tool()
+def peri_deck_confirm(name: str, token: str, quote: str) -> dict:
+    """Freeze what peri_deck_ask showed. `quote` = the user's own words of acceptance. Afterwards no input file may change."""
+    return _peri("deck", "confirm", name, token, "--quote", quote)
+
+
+@app.tool()
+def peri_deck_trust(name: str, budget: int = 18, max_minutes: float = 60, timeout_s: float = 20000) -> dict:
+    """Does the answer of a confirmed scene or deck hold? Runs extra calculations that change one thing each (time step,
+    spacing at a fixed horizon, duration, loading speed, a small shift, the other calibration). A run that was too short
+    or too coarse (grid or time step) is replaced by the better one and checked again. Checks expected to take longer than
+    `max_minutes` each are not run and are listed. Show `text`; never report rejected or unresolved as firm."""
+    return _peri("deck", "trust", name, "--budget", budget, "--max-minutes", max_minutes, "--timeout", timeout_s, timeout=timeout_s * (budget + 2))
+
+
+@app.tool()
 def peri_skill_show(name: str | None = None, file: str | None = None) -> dict:
     """Read a skill (no name: list skills; file: e.g. stages/05-bc.md). Start with name=peridigm-fracture."""
     return _peri("skill", "show", name, file)
 
 
-TOOLS = {name: f"{name.removeprefix('peri_').replace('_', ' ')}" for name in (
-    "peri_env_inspect", "peri_card_new", "peri_card_edit", "peri_card_confirm", "peri_card_run", "peri_card_trust", "peri_card_explain",
+ALL_TOOLS = {name: f"{name.removeprefix('peri_').replace('_', ' ')}" for name in (
+    "peri_env_inspect", "peri_ask_new", "peri_ask_edit", "peri_ask_confirm", "peri_ask_run", "peri_ask_result", "peri_ask_object", "peri_card_new", "peri_card_edit", "peri_card_confirm", "peri_card_run", "peri_card_trust", "peri_card_explain",
     "peri_scene_new", "peri_scene_confirm", "peri_deck_audit", "peri_deck_repair", "peri_deck_run",
+    "peri_deck_ask", "peri_deck_confirm", "peri_deck_trust",
     "peri_spec_new", "peri_spec_set", "peri_spec_show", "peri_spec_gaps", "peri_spec_recommend",
     "peri_spec_freeze", "peri_spec_revise", "peri_spec_diff", "peri_case_compile", "peri_case_check",
     "peri_run_submit", "peri_run_status", "peri_run_logs", "peri_run_repair", "peri_result_extract",
     "peri_result_verify", "peri_report", "peri_kb_search", "peri_skill_show")}
+
+# One way through for a new conversation. The step-by-step tools stay available, unchanged, for PeriBench 1 and older
+# records: PERI_TOOLS=all.
+MAIN = ("peri_env_inspect", "peri_ask_new", "peri_ask_edit", "peri_ask_confirm", "peri_ask_run", "peri_ask_result", "peri_ask_object",
+        "peri_deck_audit", "peri_kb_search", "peri_skill_show")
+TOOLS = ALL_TOOLS if os.environ.get("PERI_TOOLS") == "all" else {k: ALL_TOOLS[k] for k in MAIN}
+for _name in set(ALL_TOOLS) - set(TOOLS):
+    app.remove_tool(_name)
 
 if __name__ == "__main__":
     if not WS:

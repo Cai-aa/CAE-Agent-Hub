@@ -120,6 +120,13 @@ def spring(K1: float, K2: float) -> float:
     return 10 * 2 * K1 * K2 / (K1 + K2)
 
 
+def finer_spring(ks: float, coarser: float, finer: float) -> float:
+    """The spring constant that keeps the largest contact pressure when only the spacing changes. Peridigm divides by the
+    horizon, not the spacing: force per area at full overlap ~ ks (h / delta)^5, so a finer grid at a fixed horizon would
+    otherwise let bodies pass through each other."""
+    return ks * (coarser / finer) ** 5
+
+
 def contact_omega2(ks: float, delta: float, V: float, rho: float) -> float:
     """Largest squared frequency the contact springs can add. Peridigm applies 9 ks / (pi delta^4) (r - d) / delta to
     both points of a pair from each side; a mode of two opposed points doubles it."""

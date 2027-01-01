@@ -4,9 +4,15 @@ Used by M3 (precrack and time-step rules) and M8 (damage reconstruction).
 """
 from __future__ import annotations
 
+import hashlib
+
 import numpy as np
+from scipy.sparse import csr_matrix
 from scipy.sparse.linalg import LinearOperator, eigsh
 from scipy.spatial import cKDTree
+
+
+_LIMITS: dict[bytes, dict] = {}
 
 
 def pairs_within(X: np.ndarray, delta: float) -> np.ndarray:
@@ -65,27 +71,36 @@ def lps_operator(X: np.ndarray, pairs: np.ndarray, V: np.ndarray, rho: float, K:
     m = np.bincount(i, weights=L ** 2 * V[j], minlength=n) + np.bincount(j, weights=L ** 2 * V[i], minlength=n)
     m = np.where(m > 0, m, 1.0)
 
+    # The bond sums as sparse matrices: extension of a bond, sums over a point's bonds, force on a point.
+    k, q = np.arange(len(pairs)), np.repeat(np.arange(len(pairs)), 3)
+    di, dj = (3 * i[:, None] + np.arange(3)).ravel(), (3 * j[:, None] + np.arange(3)).ravel()
+    ev = e_hat.ravel()
+    ext = csr_matrix((np.r_[ev, -ev], (np.r_[q, q], np.r_[dj, di])), (len(pairs), 3 * n))
+    dil = csr_matrix((np.r_[L * V[j], L * V[i]], (np.r_[i, j], np.r_[k, k])), (n, len(pairs)))
+    force = csr_matrix((np.r_[ev * np.repeat(V[j], 3), -ev * np.repeat(V[i], 3)], (np.r_[di, dj], np.r_[q, q])), (3 * n, len(pairs)))
+    a, b, c = (3 * K - 5 * mu) * L / m[i], (3 * K - 5 * mu) * L / m[j], 15 * mu * (1 / m[i] + 1 / m[j])
+
     def apply(u):
-        U = np.asarray(u).reshape(n, 3)
-        e = np.einsum("bk,bk->b", e_hat, U[j] - U[i])
-        theta = 3.0 / m * (np.bincount(i, weights=L * e * V[j], minlength=n) + np.bincount(j, weights=L * e * V[i], minlength=n))
-        t_ij = (3 * K - 5 * mu) * theta[i] * L / m[i] + 15 * mu * e / m[i]
-        t_ji = (3 * K - 5 * mu) * theta[j] * L / m[j] + 15 * mu * e / m[j]
-        w = (t_ij + t_ji)[:, None] * e_hat
-        F = np.zeros((n, 3))
-        for k in range(3):
-            F[:, k] = np.bincount(i, weights=w[:, k] * V[j], minlength=n) - np.bincount(j, weights=w[:, k] * V[i], minlength=n)
-        return (-F / rho).ravel()
+        e = ext @ np.asarray(u, float).ravel()
+        theta = 3.0 / m * (dil @ e)
+        return -(force @ (a * theta[i] + b * theta[j] + c * e)) / rho
 
     return LinearOperator((3 * n, 3 * n), matvec=apply, dtype=float)
 
 
 def critical_dt(X: np.ndarray, pairs: np.ndarray, V: np.ndarray, rho: float, K: float, mu: float) -> dict:
-    """Central-difference limit 2/sqrt(lambda_max) of the linearised LPS operator (Lanczos)."""
+    """Central-difference limit 2/sqrt(lambda_max) of the linearised LPS operator (Lanczos). The checks of one model ask for
+    it several times, so results are remembered by content."""
+    key = hashlib.blake2b(b"".join(np.ascontiguousarray(x).tobytes() for x in (X, pairs, V, np.array([rho, K, mu], float)))).digest()
+    if key in _LIMITS:
+        return dict(_LIMITS[key])
     A = lps_operator(X, pairs, V, rho, K, mu)
     if A.shape[0] <= 6:
         M = np.column_stack([A.matvec(e) for e in np.eye(A.shape[0])])
         lam = float(np.linalg.eigvalsh((M + M.T) / 2).max())
     else:
         lam = float(eigsh(A, k=1, which="LA", tol=1e-6, return_eigenvectors=False, maxiter=5000)[0])
-    return {"lambda_max": lam, "dt_crit": 2.0 / np.sqrt(lam)}
+    if len(_LIMITS) >= 64:
+        _LIMITS.pop(next(iter(_LIMITS)))
+    _LIMITS[key] = {"lambda_max": lam, "dt_crit": 2.0 / np.sqrt(lam)}
+    return dict(_LIMITS[key])
